@@ -8,6 +8,7 @@ import urllib.request
 from difflib import SequenceMatcher
 from pathlib import Path
 
+from . import net
 from .models import LumaMod, RenoDxMod
 
 
@@ -184,10 +185,8 @@ class CatalogService:
         self.cache_file = cache_dir / "renodx-mods.md"
 
     def fetch(self) -> list[RenoDxMod]:
-        request = urllib.request.Request(RENODX_WIKI_RAW, headers={"User-Agent": "ShaderDeck/0.1"})
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                content = response.read().decode("utf-8")
+            content = net.fetch(RENODX_WIKI_RAW, stale_ok=False).decode("utf-8")
             self.cache_file.parent.mkdir(parents=True, exist_ok=True)
             self.cache_file.write_text(content)
         except (OSError, UnicodeError):
@@ -199,20 +198,16 @@ class CatalogService:
     def fetch_luma(self) -> list[LumaMod]:
         cache_file = self.cache_file.with_name("luma-mods.md")
         release_cache = self.cache_file.with_name("luma-release.json")
-        request = urllib.request.Request(LUMA_WIKI_RAW, headers={"User-Agent": "ShaderDeck/0.2"})
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                content = response.read().decode("utf-8")
+            content = net.fetch(LUMA_WIKI_RAW, stale_ok=False).decode("utf-8")
             cache_file.parent.mkdir(parents=True, exist_ok=True)
             cache_file.write_text(content)
         except (OSError, UnicodeError):
             if not cache_file.exists():
                 raise
             content = cache_file.read_text()
-        release_request = urllib.request.Request(LUMA_LATEST_API, headers={"User-Agent": "ShaderDeck/0.2"})
         try:
-            with urllib.request.urlopen(release_request, timeout=20) as response:
-                release = json.loads(response.read())
+            release = net.fetch_json(LUMA_LATEST_API, stale_ok=False)
             release_cache.write_text(json.dumps(release))
         except (OSError, ValueError):
             try:

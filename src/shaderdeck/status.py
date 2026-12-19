@@ -247,30 +247,12 @@ def next_repair_component(health: InstallHealth) -> str | None:
     return next((component for component in sorted(affected) if component.startswith("shaders:")), None)
 
 
-def match_renodx(manifest, game: Game, mods: list[RenoDxMod]) -> ModMatch:
-    """Curated manifest first, then catalog name matching, then engine add-ons."""
-    from .catalog import generic_source, generic_ue_extended, generic_unity, match_mod
-    from .installer import InstallError, pe_architecture
-    from .manifest import match_manifest_renodx
+def match_renodx(manifest, game: Game, mods: list[RenoDxMod], rules=None) -> ModMatch:
+    """Curated manifest, then RHI rules, then catalog name matching, then engine add-ons."""
+    from .updates import resolve_renodx_match
 
-    mod, confidence, curated = match_manifest_renodx(manifest, game, mods)
-    if not mods and not mod:
-        # Without the catalog a generic add-on could hide a game-specific mod.
-        return ModMatch(None)
-    if not curated:
-        mod, confidence = match_mod(game.name, mods)
-    if mod:
-        return ModMatch(mod, confidence, curated)
-    if game.engine == "Unreal Engine 4/5":
-        return ModMatch(generic_ue_extended(), 1.0, False, True)
-    if game.engine in {"Unity", "Source Engine 1"} and game.executable:
-        try:
-            architecture = pe_architecture(game.executable)
-        except InstallError:
-            architecture = 64
-        factory = generic_unity if game.engine == "Unity" else generic_source
-        return ModMatch(factory(architecture), 1.0, False, True)
-    return ModMatch(None)
+    mod, confidence, curated, generic = resolve_renodx_match(manifest, game, mods, rules)
+    return ModMatch(mod, confidence, curated, generic) if mod else ModMatch(None)
 
 
 def match_luma_mod(manifest, game: Game, mods: list[LumaMod]) -> ModMatch:
@@ -287,3 +269,58 @@ def match_luma_mod(manifest, game: Game, mods: list[LumaMod]) -> ModMatch:
 
 def is_source_fallback(mod: RenoDxMod | None) -> bool:
     return bool(mod and "renodx-sourceengine.addon" in (mod.url or "").casefold())
+
+
+# -- RHI rules: warnings and notes ---------------------------------------------------------------
+_RULE_COMPONENTS = ("reshade", "renodx", "luma")
+
+
+def clean_rule_text(text: str) -> str:
+    """RHI prefixes some texts with warning emoji; the UI shows its own icons."""
+    return text.lstrip("\u26a0\ufe0f\u200b \t").strip()
+
+
+def install_blocked_reason(rules) -> str | None:
+    """Why nothing ShaderDeck installs can work in this game (all of it rides on add-on ReShade)."""
+    if rules and rules.reshade_no_addons:
+        return clean_rule_text(rules.warnings.get("reshade", "")) or (
+            "This game needs the ReShade build without add-on support, which ShaderDeck doesn't install."
+        )
+    return None
+
+
+def install_warnings(rules, component: str, reshade_installed: bool) -> list[str]:
+    """RHI's install warnings that apply to installing `component` now (ReShade comes along if missing)."""
+    if not rules:
+        return []
+    components = [component]
+    if component != "reshade" and not reshade_installed:
+        components.insert(0, "reshade")
+    return [clean_rule_text(rules.warnings[name]) for name in components if rules.warnings.get(name)]
+
+
+def callout_text(warning: str | None, rules, has_renodx: bool, has_luma: bool) -> str | None:
+    """The page's top callout: curated warning, then RHI's warnings for the mods on offer."""
+    parts = [warning] if warning else []
+    if rules:
+        offered = {"reshade": True, "renodx": has_renodx, "luma": has_luma}
+        parts += [clean_rule_text(rules.warnings[name]) for name in _RULE_COMPONENTS
+                  if offered[name] and rules.warnings.get(name)]
+    return "\n\n".join(part for part in parts if part) or None
+
+
+def quick_setup_offers_renodx(rules, match: ModMatch) -> bool:
+    """One-step setup skips RenoDX when RHI warns against it (native HDR, outdated build…)."""
+    return bool(match.mod and match.mod.url and not (rules and rules.warnings.get("renodx")))
+
+
+def rule_notes(rules, component: str) -> list[tuple[str, str | None, str | None]]:
+    """(text, url, link label) for a component's Notes row."""
+    if not rules:
+        return []
+    notes = []
+    for note in rules.notes_for(component):
+        text = clean_rule_text(note.text)
+        if text or note.url:
+            notes.append((text, note.url, note.label))
+    return notes

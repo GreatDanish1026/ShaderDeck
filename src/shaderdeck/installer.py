@@ -11,9 +11,12 @@ import time
 import urllib.request
 import urllib.parse
 import zipfile
+from dataclasses import dataclass, field
 from pathlib import Path
+from . import net
 
 from .ini_templates import parse_ini_template
+from .rules import EMPTY as EMPTY_RULES, UE_RENODX_DEFAULTS, GameRules, RulesService, unreal_major
 from .vulkan import (
     LAYER_KEYS, VULKAN_PROXY, LayerRegistration, VulkanLoaderService, add_layer,
     layer_manifest, prefix_for, remove_layer, windows_path,
@@ -28,29 +31,39 @@ RESHade_TAGS_API = "https://api.github.com/repos/crosire/reshade/tags?per_page=2
 RESHade_DOWNLOAD = "https://reshade.me/downloads/ReShade_Setup_{version}_Addon.exe"
 PROXY_NAMES = {"dxgi.dll", "d3d11.dll", "d3d10.dll", "d3d9.dll", "opengl32.dll", VULKAN_PROXY}
 UE_EXTENDED_FILENAME = "renodx-ue-extended.addon64"
-UE_RESHade_SETTINGS = {
-    "Set_Path": "0",
-    "Upgrade_R10G10B10A2_UNORM": "0",
-    "Upgrade_R8G8B8A8_UNORM": "0",
-    "Upgrade_B8G8R8A8_UNORM": "0",
-    "Upgrade_R16G16B16A16_FLOAT": "0",
-    "Upgrade_R8G8B8A8_TYPELESS": "0",
-    "Upgrade_B8G8R8A8_TYPELESS": "0",
-    "Upgrade_CopyDestinations": "0",
-    "ForceBorderless": "1",
+UE_ENGINE_HDR = {
+    "r.AllowHDR": "1",
+    "r.HDR.EnableHDROutput": "1",
+    "r.HDR.Display.OutputDevice": "3",
+    "r.HDR.Display.ColorGamut": "2",
+    "r.HDR.UI.CompositeMode": "1",
 }
-UE_ENGINE_SETTINGS = {
-    "SystemSettings": {
-        "r.AllowHDR": "1",
-        "r.HDR.EnableHDROutput": "1",
-        "r.HDR.Display.OutputDevice": "3",
-        "r.HDR.Display.ColorGamut": "2",
-        "r.HDR.UI.CompositeMode": "1",
+UE_ENGINE_LUT = {"r.LUT.UpdateEveryFrame": "1"}
+UNITY_ADDON_MARKER = "renodx-unityengine.addon"
+# Written to a new ReShade.ini. Effect Runtime Sync only matters for multiple
+# runtimes in one game; Generic Depth stays on because depth-based shaders
+# (ambient occlusion, depth of field) need it.
+RESHADE_INI_DEFAULTS = {
+    "ADDON": {"DisabledAddons": "Effect Runtime Sync"},
+    "GENERAL": {
+        "EffectSearchPaths": ".\\reshade-shaders\\Shaders\\**",
+        "TextureSearchPaths": ".\\reshade-shaders\\Textures\\**",
     },
-    "/Script/Engine.RendererSettings": {
-        "r.LUT.UpdateEveryFrame": "1",
-    },
+    "OVERLAY": {"TutorialProgress": "4", "VariableListUseTabs": "1"},
 }
+
+
+@dataclass(frozen=True, slots=True)
+class RenoDxIniPlan:
+    """What a RenoDX install writes besides the add-on file itself."""
+    defaults: dict[str, str] = field(default_factory=dict)   # [renodx], only when missing
+    forced: dict[str, str] = field(default_factory=dict)     # [renodx], always set
+    engine: dict[str, dict[str, str]] = field(default_factory=dict)  # Engine.ini, only when missing
+    summary: str = ""
+
+    @property
+    def empty(self) -> bool:
+        return not (self.defaults or self.forced or self.engine)
 
 
 class InstallError(RuntimeError):
@@ -87,7 +100,7 @@ def is_newer_version(available: str, installed: str) -> bool:
 
 def remote_artifact_version(url: str) -> str:
     """Return a stable fingerprint without downloading the artifact body."""
-    request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "ShaderDeck/0.2"})
+    request = net.request(url, method="HEAD")
     with urllib.request.urlopen(request, timeout=20) as response:
         resolved = urllib.parse.urlsplit(response.geturl())
         stable_url = urllib.parse.urlunsplit((resolved.scheme, resolved.netloc, resolved.path, "", ""))
@@ -148,18 +161,21 @@ class InstallStore:
 
 
 class Installer:
-    def __init__(self, cache_dir: Path, store: InstallStore):
+    def __init__(self, cache_dir: Path, store: InstallStore, rules: RulesService | None = None):
         self.cache_dir = cache_dir
         self.store = store
         self.vulkan = VulkanLoaderService(cache_dir)
+        self.rules = rules
+
+    def game_rules(self, game: Game) -> GameRules:
+        return self.rules.current.lookup(game.name) if self.rules else EMPTY_RULES
 
     @staticmethod
     def _request(url: str) -> urllib.request.Request:
-        return urllib.request.Request(url, headers={"User-Agent": "ShaderDeck/0.1"})
+        return net.request(url)
 
     def latest_reshade_version(self) -> str:
-        with urllib.request.urlopen(self._request(RESHade_TAGS_API), timeout=20) as response:
-            tags = json.loads(response.read())
+        tags = net.fetch_json(RESHade_TAGS_API)
         versions = []
         for item in tags:
             match = re.fullmatch(r"v?(\d+(?:\.\d+){1,3})", str(item.get("name", "")))
@@ -409,32 +425,84 @@ class Installer:
         url_name = Path((mod.url or "").split("?", 1)[0]).name.casefold()
         return source.name.casefold() == UE_EXTENDED_FILENAME or url_name == UE_EXTENDED_FILENAME
 
-    def _configure_ue_extended(
-        self, game: Game, install: GameInstall, allow_backup: bool,
+    @staticmethod
+    def _is_unity_generic(mod: RenoDxMod, source: Path) -> bool:
+        return UNITY_ADDON_MARKER in f"{mod.url or ''} {source.name}".casefold()
+
+    def renodx_ini_plan(self, game: Game, mod: RenoDxMod, source: Path) -> RenoDxIniPlan:
+        """Decide the [renodx] and Engine.ini settings for this game and add-on.
+
+        UE-Extended follows RHI's per-game database: "native" games keep their
+        own HDR (HDR path, no Engine.ini HDR), "ini" games also get Unreal's HDR
+        output switched on in Engine.ini, and "upgrade" games use the SDR
+        upgrade path with a specific texture upgrade. Without an entry, Unreal 4
+        games get the SDR path and Unreal 5 games the HDR path with Engine.ini.
+        """
+        rules = self.game_rules(game)
+        forced = dict(rules.renodx_ini)
+        if self._is_ue_extended(mod, source):
+            if rules.unreal:
+                sdr, engine_hdr = rules.unreal.sdr_path, rules.unreal.engine_hdr
+                forced = {**rules.unreal.upgrades, **forced}
+                why = {"native": "uses the game's own HDR", "ini": "turns on Unreal's HDR output",
+                       "upgrade": "upgrades the SDR image", None: "upgrades the SDR image"}[rules.unreal.method]
+                summary = f"UE-Extended {why} (from RHI's database)"
+            else:
+                major = unreal_major(rules, game.install_dir, game.executable)
+                sdr = major == 4
+                engine_hdr = rules.ue_hdr if rules.ue_hdr is not None else major != 4
+                summary = ("UE-Extended upgrades the SDR image (Unreal Engine 4)" if sdr
+                           else "UE-Extended turns on Unreal's HDR output"
+                           + (" (Unreal Engine 5)" if major == 5 else ""))
+            if rules.custom_engine_ini:
+                engine_hdr = False
+            engine: dict[str, dict[str, str]] = {}
+            if engine_hdr:
+                engine["SystemSettings"] = dict(UE_ENGINE_HDR)
+            if rules.ue_lut is not False:
+                engine["/Script/Engine.RendererSettings"] = dict(UE_ENGINE_LUT)
+            return RenoDxIniPlan(
+                {**UE_RENODX_DEFAULTS, "Set_Path": "1" if sdr else "0"}, forced, engine, summary,
+            )
+        if self._is_unity_generic(mod, source) and rules.unity_upgrades:
+            forced = {**rules.unity_upgrades, **forced}
+            return RenoDxIniPlan({}, forced, {}, "Unity add-on with this game's upgrade settings")
+        return RenoDxIniPlan({}, forced, {}, "Game-specific RenoDX settings" if forced else "")
+
+    def _configure_renodx_ini(
+        self, game: Game, install: GameInstall, plan: RenoDxIniPlan, target_dir: Path, allow_backup: bool,
     ) -> set[Path]:
         targets: set[Path] = set()
-        reshade_ini = game.executable.parent / "ReShade.ini"  # type: ignore[union-attr]
-        reshade_content = reshade_ini.read_text(errors="replace") if reshade_ini.exists() else ""
-        engine_ini = self._ue_engine_ini(game)
-        with tempfile.TemporaryDirectory(prefix="shaderdeck-ue-config-") as temporary:
-            reshade_source = Path(temporary) / "ReShade.ini"
-            reshade_source.write_text(self._ini_with_missing_values(
-                reshade_content, {"renodx": UE_RESHade_SETTINGS},
-            ))
-            existing = next(
-                (item for item in install.files if Path(item.path) == reshade_ini), None,
-            )
-            self._record_copy(
-                reshade_source, reshade_ini, "renodx", install,
-                allow_backup or existing is not None,
-                force_layer_backup=bool(existing and existing.component != "renodx"),
-            )
-            targets.add(reshade_ini)
+        if plan.empty:
+            return targets
+        reshade_ini = target_dir / "ReShade.ini"
+        with tempfile.TemporaryDirectory(prefix="shaderdeck-renodx-config-") as temporary:
+            if plan.defaults or plan.forced:
+                content = reshade_ini.read_text(errors="replace") if reshade_ini.exists() else ""
+                if plan.defaults:
+                    content = self._ini_with_missing_values(content, {"renodx": plan.defaults})
+                if plan.forced:
+                    content = self._ini_with_values(content, {"renodx": plan.forced})
+                reshade_source = Path(temporary) / "ReShade.ini"
+                reshade_source.write_text(content)
+                existing = next(
+                    (item for item in install.files if Path(item.path) == reshade_ini), None,
+                )
+                self._record_copy(
+                    reshade_source, reshade_ini, "renodx", install,
+                    allow_backup or existing is not None,
+                    force_layer_backup=bool(existing and existing.component != "renodx"),
+                )
+                targets.add(reshade_ini)
+            engine_ini = self._ue_engine_ini(game) if plan.engine else None
             if engine_ini:
+                if engine_ini.exists():
+                    engine_ini.chmod(engine_ini.stat().st_mode | 0o200)
                 engine_content = engine_ini.read_text(errors="replace") if engine_ini.exists() else ""
                 engine_source = Path(temporary) / "Engine.ini"
-                engine_source.write_text(self._ini_with_missing_values(engine_content, UE_ENGINE_SETTINGS))
+                engine_source.write_text(self._ini_with_missing_values(engine_content, plan.engine))
                 self._record_copy(engine_source, engine_ini, "renodx", install, allow_backup)
+                # Unreal rewrites Engine.ini on exit and would drop the keys.
                 engine_ini.chmod(engine_ini.stat().st_mode & ~0o222)
                 targets.add(engine_ini)
         return targets
@@ -550,10 +618,8 @@ class Installer:
             self._remove_vulkan_layer(install)
         ini = target_dir / "ReShade.ini"
         if not ini.exists():
-            ini.write_text(
-                "[GENERAL]\nEffectSearchPaths=.\\reshade-shaders\\Shaders\\**\n"
-                "TextureSearchPaths=.\\reshade-shaders\\Textures\\**\n"
-            )
+            overrides = self.game_rules(game).reshade_ini
+            ini.write_text(self._ini_with_values("", {**RESHADE_INI_DEFAULTS, **overrides}))
             install.files.append(ManagedFile(str(ini), "reshade", sha256(ini)))
         (target_dir / "reshade-shaders" / "Shaders").mkdir(parents=True, exist_ok=True)
         (target_dir / "reshade-shaders" / "Textures").mkdir(parents=True, exist_ok=True)
@@ -727,17 +793,17 @@ class Installer:
         target_dir = target_dir or self._renodx_target_dir(game, mod)
         filename = source.name
         destination = target_dir / filename
-        ue_extended = self._is_ue_extended(mod, source)
+        plan = self.renodx_ini_plan(game, mod, source)
         self._preflight_copy(destination, install, allow_backup)
-        if ue_extended:
-            self._preflight_copy(game.executable.parent / "ReShade.ini", install, allow_backup)
+        if plan.defaults or plan.forced:
+            self._preflight_copy(target_dir / "ReShade.ini", install, allow_backup)
+        if plan.engine:
             engine_ini = self._ue_engine_ini(game)
             if engine_ini:
                 self._preflight_copy(engine_ini, install, allow_backup)
         self._record_copy(source, destination, "renodx", install, allow_backup)
         current_paths = {destination}
-        if ue_extended:
-            current_paths.update(self._configure_ue_extended(game, install, allow_backup))
+        current_paths.update(self._configure_renodx_ini(game, install, plan, target_dir, allow_backup))
         if install.peak_nits is not None:
             current_paths.add(self._configure_peak_nits(install, install.peak_nits))
         self._remove_stale_component_files(install, "renodx", current_paths)

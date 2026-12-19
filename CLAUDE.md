@@ -34,7 +34,11 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - `launchers/`: Steam (`localconfig.vdf`), Heroic (`GamesConfig/<app>.json`, key is the misspelled
   `enviromentOptions`), Lutris (`games/<configpath>.yml`). All add the DLL override plus
   `PROTON_ENABLE_WAYLAND=1` and `PROTON_ENABLE_HDR=1` (owner requirement), and restore originals exactly.
-- `status.py`: pure (GTK-free, unit-tested) logic for every row's badge, tone, subtitle and action.
+- `status.py`: pure (GTK-free, unit-tested) logic for every row's badge, tone, subtitle and action, plus
+  RHI warning/notes helpers (`callout_text`, `install_warnings`, `install_blocked_reason`, `rule_notes`).
+- `rules.py`: RHI compatibility data (`RulesService` → `RuleSet.lookup(name) -> GameRules`), bundled in
+  `resources/rhi-manifest.json` (databases are download-only), refreshed from raw GitHub. `net.py`: ETag-cached HTTP, GitHub token.
+  `settings.py`: `settings.json` (0600). `ui/preferences.py`: the token dialog.
 - `ui/`: window, library sidebar, game page, `sections/` (one per group), mod browser.
 - `host.py`: host processes/commands, via `flatpak-spawn --host` inside the sandbox.
 - `config.py`: XDG dirs; inside Flatpak, copies `~/.local/share/shaderdeck` once (marker `.migrated`).
@@ -48,8 +52,82 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - The Flatpak needs explicit `~/.var/app/...` filesystem access for Flatpak Steam/Heroic/Lutris
   (`--filesystem=home` excludes `~/.var/app`) and `org.freedesktop.Flatpak` for host process checks.
 
+## Remote rules service (RHI Tier 1, finished and committed 2026-12-19 on `ux-overhaul`)
+
+RHI "Tier 1" (see the RHI review below), built as one rules service. 188 tests pass. Next suggested work
+(owner's choice): ReLimiter + Display Commander, then the extra-DLL groundwork with REFramework first
+(see the gap survey at the end).
+
+Done (backend):
+- `net.py`: `fetch`/`fetch_json`/`request` with a persistent ETag cache (`$XDG_CACHE_HOME/shaderdeck/http/`),
+  stale fallback when offline or rate-limited, optional GitHub token (`set_token`, or env
+  `SHADERDECK_GITHUB_TOKEN`). Every metadata request now uses it (installer, reshade_channels, shaders,
+  catalog, vulkan, manifest); downloads use `net.request` for headers.
+- `settings.py`: `Settings(data/settings.json)` with `github_token` (file mode 0600).
+- `rules.py`: `RuleSet` parses RHI's manifest + RenoDX DBs defensively; `lookup(name) -> GameRules`
+  (warnings, notes, native HDR, install_dir, launch_exe, proxy, renodx DB entry, addon_url, external,
+  ue_extended, unreal method, ue_hdr/lut, custom_engine_ini, unity_upgrades, renodx_ini, reshade_ini,
+  legacy/no-addon ReShade), `is_blacklisted`, `merge_renodx(mods)`; `RulesService` (bundled manifest + cached
+  downloads, `fetch()` refreshes); `unreal_major()` (Build.version or PE version resource).
+  Uses `rule_key` (keeps "Remastered" etc.), not catalog `normalize_name`.
+- `services.py`: creates `settings`, configures `net`, `rules = RulesService()`, passes it to `Installer`.
+- `installer.py`: `renodx_ini_plan()` + `_configure_renodx_ini()` replace the old one-size UE setup
+  (native/ini/upgrade methods, UE4→SDR path, UE5→HDR + Engine.ini, compat hdr/lut, custom Engine.ini
+  games skip HDR keys; Unity upgrades; `renodxIniOverrides` for any add-on). New ReShade.ini gets
+  `RESHADE_INI_DEFAULTS` (Effect Runtime Sync off, tutorial skipped) + `reshadeIniOverrides`.
+  Decision: Generic Depth is deliberately left ON (depth shaders in our packs need it); tell the owner.
+- `updates.resolve_renodx_match(manifest, game, mods, rules)` is now the single resolver (curated →
+  external-only → forced addon URL → ueExtendedGames → catalog/DB → generic engine); `status.match_renodx`
+  wraps it. Both take an optional `rules: GameRules`.
+- Tests: `tests/test_rules.py` (parsing, lookups, merge, UE methods, UE4/5 fallback, ETag cache).
+
+UI wiring, done in this order:
+1. DONE: `window._rules_loaded` at startup emits `"rules"` (page re-runs recommendation + match);
+   `state.raw_mods` holds the wiki list and `_merge_mods()` sets `state.mods` (also on catalog failure,
+   so DB mods work offline). The update-check worker fetches rules and merges itself, then emits
+   `"catalogs"` (re-match only, so a user-picked proxy isn't reset). `RulesService.fetch` is locked and
+   reuses a fetch younger than 60 s (startup load and startup update check run together).
+2. DONE: game_page `_match` sets `self.rules = services.rules.current.lookup(game.name)` (use it in
+   steps 4-5) and passes it to `match_renodx`; the Update All worker passes `rules.lookup(game.name)`.
+   Verified: Hogwarts Legacy now gets the forced UE-Extended URL. The Sinking City 2 still matches the
+   generic UE add-on, with `warnings["renodx"]` set (shown in step 5), as RHI does.
+3. DONE: `Library.refresh_rows` sets `row.hidden` (blacklisted, no install record, not Custom); the
+   filter hides those unless the search matches them; the count excludes them; a `"rules"` change
+   refreshes the library. In the owner's library only Ubisoft Connect (Lutris) is hidden.
+4. DONE: `_apply_recommendation` sets `self.rules`; with no manifest proxy and nothing installed it
+   uses `rules.proxy` ("From RHI compatibility data · DirectX 11") and `detect_api` skips heuristics.
+   `rules.rules_executable()` (tested) picks the exe for `install_dir`/`launch_exe`: current exe if it
+   fits, else discovery order. New `exe_user_changed` and the existing `api_user_changed` stop a
+   rules/manifest re-run from undoing the user's picks. Checked on synthetic Cyberpunk/Metro pages.
+5. DONE: pure helpers in `status.py` (tested): `callout_text`, `install_warnings`,
+   `install_blocked_reason` (noAddonReShadeGames: install refused, buttons disabled, setup card hidden),
+   `quick_setup_offers_renodx` (one-step setup skips RenoDX when RHI warns: TSC2, Cyberpunk),
+   `rule_notes`, `clean_rule_text` (strips RHI's emoji). Warned installs get "Not recommended for this
+   game" + destructive "Install Anyway". `widgets.NotesRow` ("Notes from RHI", link buttons) is the first
+   row of the ReShade/RenoDX/Luma expanders; RenoDX has a "Game settings" row from `renodx_ini_plan`
+   (computed in the background in `GamePage._plan_renodx_settings`; it reads the exe). Pinned-ReShade
+   games drop RHI's own reshadeGameInfo note (it claims RHI changed the channel itself). About a dozen
+   RHI notes still mention RHI's UI; the row title gives that context.
+6. DONE: `ui/preferences.py` (`win.preferences`, Ctrl+, in the menu and shortcuts window). Token entered in
+   an `Adw.PasswordEntryRow` is checked with `net.github_rate_limit` (GET /rate_limit, which doesn't count)
+   before saving; a 401 (`net.TokenRejected`) is never saved; unreachable GitHub saves anyway. Status row
+   shows remaining requests; Remove Token; link to GitHub's fine-grained token page.
+7. DONE: README (feature bullets, layout, "Data sources and credits") and About dialog (Credits,
+   Acknowledgements, Legal section for the GPL-3.0 RHI manifest) credit RankFTW and Scrungus.
+8. DONE: synthetic TSC2/Cyberpunk pages checked from an empty cache, tests, Flatpak rebuilt and checked.
+   Screenshot harness: run the app with temp `XDG_*` dirs, call `window.page.set_game(Game(...))` with fake
+   PE exes (`tests/test_installer._pe`), and render the window via `Gtk.WidgetPaintable` to PNG.
+
+Known existing-install caveat: `[renodx]` defaults are only added when missing, so games installed
+before this change keep the old `Set_Path=0` / `Upgrade_*=0` values. Consider a "Reset RenoDX settings"
+action, or tell the owner to reinstall RenoDX on UE-Extended games.
+
 ## Open items
 
+- RHI's RenoDX databases (`RankFTW/rhi-repo`, by Scrungus) have no license (checked 2026-12-19), so
+  they are NOT bundled: only the GPL-3.0 `rhi-manifest.json` is. `rules.starting_documents()` seeds from
+  the last download in the net cache (`net.cached`), so they work offline after the first online run.
+  Don't re-add `resources/rhi-renodx*.json` unless RankFTW/Scrungus grant permission.
 - App ID `io.github.shaderdeck.ShaderDeck` doesn't match Flathub's rule for GitHub projects
   (`io.github.GreatDanish1026.ShaderDeck`); rename before publishing. Owner hasn't decided.
 - Bottles discovery is missing. Backups don't restore the Vulkan registry layer.
@@ -184,3 +262,51 @@ uninstalling games, and the Windows-only parts of DLSS 5/MFG/frame generation un
 1 → 2 → 5 → 3 → 4 → 6 deliver the most correctness for the least UI. Build them as a "remote rules"
 service with a bundled snapshot, an ETag cache and schema validation, like `manifest.py` does today, and
 credit RHI and Scrungus in the About dialog and README.
+
+## Gap survey: components ShaderDeck lacks (2026-12-19, from RHI's source and DETAILED_GUIDE.md)
+
+RHI now has about 80 shader packs and many "Extras". What each takes, and whether it fits Linux:
+
+**Prerequisites before any of these**
+- Launch options carry one DLL override (`proxy`). Every extra DLL (dinput8, winmm, version, d3d12…)
+  needs its own `name=n,b` entry in `WINEDLLOVERRIDES` (Steam/Heroic/Lutris), so `launchers.apply`
+  must take a list.
+- `GameInstall` has one field per component (`renodx_name`, `luma_name`…); a generic per-component
+  record (name, version, url, release, files) would avoid a new field for every tool.
+- A DLL-name registry per game: which component owns `dxgi.dll` etc. RHI renames ReShade to
+  `ReShade64.dll` when OptiScaler takes `dxgi.dll` (OptiScaler loads it), and keeps Cyberpunk's
+  `version.dll`/`winmm.dll` free for CET/RED4ext.
+
+**A. ReShade add-on files (same mechanism as RenoDX; cheapest)**
+- ReLimiter (RankFTW/ReLimiter, latest release): `relimiter.addon64/.addon32` + `relimiter.ini`.
+  v4 is NVIDIA-only (Reflex/PCL; under Proton needs dxvk-nvapi, `PROTON_ENABLE_NVAPI=1`); non-NVIDIA
+  uses the last v3. Untested under Proton.
+- Display Commander (pmnoxx/display-commander, tag `latest`): `zzz_display_commander.addon64/.addon32` +
+  `DisplayCommander.ini`. Only one of ReLimiter / Display Commander per game.
+- Add-on manager: official list `crosire/reshade-shaders` branch `list` `Addons.ini`, plus RHI extras
+  (RenoDX DevKit, ReShade HDR Metadata, Screenshot Discord Fix, REST, renodx-upgrade, Depth3D cursor).
+- DOF Fix: UE 5.0–5.6 depth-of-field fix, needs ReShade.
+- Pumbo AutoHDR (Filoppi/PumboAutoHDR): SDR→HDR for games without RenoDX/Luma.
+
+**B. Extra DLLs (need the prerequisites)**
+- REFramework (praydog/REFramework-nightly, `REFramework.zip` → `dinput8.dll`): RHI installs it BEFORE
+  ReShade in every RE Engine game (RE2/3/4/7/8, MH Rise/Wilds, DMC5, SF6…). ShaderDeck has no RE Engine
+  detection; this is a correctness gap, not just a feature.
+- OptiScaler (optiscaler/OptiScaler; nightly, forks): `dxgi.dll` (Vulkan games: `winmm.dll`) +
+  `OptiScaler.ini` + DLSS/nvngx files. Popular on Linux (FSR4 on RDNA4, DLSS→FSR/XeSS). Large:
+  RHI's OptiScaler code is ~6,000 lines (staging, ini editor, presets in `optiscaler_presets.json`).
+- Ultimate ASI Loader (ThirteenAG; `Ultimate-ASI-Loader_x64.zip`): installs under a chosen system DLL
+  name; an existing file becomes `<name>Hooked.dll` and is still loaded. Lets ReShade/OptiScaler load
+  as `.asi`.
+- Custom DLLs (Special K and others) under any name, with backup.
+- dgVoodoo2 (dege-diosg/dgVoodoo2): manifest `lumaRequiresDgVoodoo` (Borderlands 2/TPS Luma).
+- DXVK HDR fork (EndlesslyFlowering/dxvk): Proton already uses DXVK; this would replace it per game.
+
+**C. Linux-native equivalents (launch options, no files)**
+- Frame limiting: `DXVK_FRAME_RATE=N` (D3D8–11) and `VKD3D_FRAME_RATE=N` (D3D12), MangoHud
+  `fps_limit`, gamescope `-r`.
+- DLSS upgrade: `PROTON_DLSS_UPGRADE=1`. FSR4 upgrade env vars depend on the Proton build (verify).
+- DLSS presets via dxvk-nvapi `DXVK_NVAPI_DRS_SETTINGS` instead of NVIDIA profiles.
+
+**Not applicable**: NVIDIA driver/profile settings, MFG/FG unlockers, HSF, RTX Encore, DLSS 5 neural
+rendering, BFI Presenter, RTX HDR/Auto HDR, display modes, overlay, achievements.

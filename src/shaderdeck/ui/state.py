@@ -30,6 +30,8 @@ class PendingUpdate:
 class AppState:
     games: list[Game] = field(default_factory=list)
     scanning: bool = True
+    # RenoDX mods as the wiki lists them, and merged with the RHI database (what views use).
+    raw_mods: list[RenoDxMod] = field(default_factory=list)
     mods: list[RenoDxMod] = field(default_factory=list)
     luma_mods: list[LumaMod] = field(default_factory=list)
     renodx_loaded: bool = False

@@ -6,6 +6,7 @@ import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from . import net
 
 
 NIGHTLY_RUNS_API = (
@@ -61,17 +62,15 @@ def parse_nightly_build(runs: object, artifacts: object) -> NightlyBuild:
 class ReShadeChannelService:
     @staticmethod
     def _request(url: str) -> urllib.request.Request:
-        return urllib.request.Request(url, headers={"User-Agent": "ShaderDeck/0.2"})
+        return net.request(url)
 
     def latest_nightly(self) -> NightlyBuild:
-        with urllib.request.urlopen(self._request(NIGHTLY_RUNS_API), timeout=20) as response:
-            runs = json.loads(response.read())
+        runs = net.fetch_json(NIGHTLY_RUNS_API)
         values = runs.get("workflow_runs", []) if isinstance(runs, dict) else []
         if not values or not isinstance(values[0], dict) or "id" not in values[0]:
             return parse_nightly_build(runs, {})
         url = NIGHTLY_ARTIFACTS_API.format(run_id=values[0]["id"])
-        with urllib.request.urlopen(self._request(url), timeout=20) as response:
-            artifacts = json.loads(response.read())
+        artifacts = net.fetch_json(url)
         return parse_nightly_build(runs, artifacts)
 
     def download_nightly(self, build: NightlyBuild, architecture: int, cache_dir: Path) -> Path:

@@ -12,9 +12,11 @@ from ..installer import FileConflict, InstallError, pe_architecture
 from ..launchers import LaunchOptionError
 from ..manifest import recommendation_for
 from ..models import Game, GameInstall, InstallHealth
+from ..rules import GameRules, rules_executable
 from ..safe_launch import game_process_running, launch_uri
 from ..status import (
-    ModMatch, is_source_fallback, match_luma_mod, match_renodx, next_repair_component,
+    ModMatch, callout_text, install_blocked_reason, install_warnings, is_source_fallback, match_luma_mod,
+    match_renodx, next_repair_component, quick_setup_offers_renodx,
 )
 from ..updates import installed_reshade_target
 from ..vulkan import VULKAN_PROXY
@@ -76,11 +78,14 @@ class GamePage(Gtk.Box):
         self.health: InstallHealth | None = None
         self.renodx = ModMatch(None)
         self.luma = ModMatch(None)
+        self.rules: GameRules | None = None  # RHI's per-game rules for the open game
+        self.renodx_settings = ""  # summary of the RenoDX ini plan for the matched add-on
         self.busy = False
         # False while the quick-setup card is the page's primary action.
         self.emphasize_installs = True
         self.api_hint = ""
         self.api_user_changed = False
+        self.exe_user_changed = False
         self.exe_hint = ""
         self._generation = 0
         self._build()
@@ -241,6 +246,7 @@ class GamePage(Gtk.Box):
         self._generation += 1
         self.health = None
         self.api_user_changed = False
+        self.exe_user_changed = False
         self.title.set_label(game.name)
         self.cover.set_paintable(None)
         if game.cover_url:
@@ -274,6 +280,7 @@ class GamePage(Gtk.Box):
         game = self.game
         assert game
         recommendation = recommendation_for(self.state.manifest, game)
+        rules = self.rules = self.services.rules.current.lookup(game.name)
         warning = recommendation.rule.warning if recommendation else None
         if game.native_linux and not game.executable:
             native = "This is a native Linux build. Windows ReShade, RenoDX and Proton DLL overrides cannot be installed into it."
@@ -283,27 +290,44 @@ class GamePage(Gtk.Box):
                         "Use Add Game in the library to pick the installed game file.")
             warning = f"{warning} {launcher}" if warning else launcher
         self.warning = warning
-        if recommendation and recommendation.proxy:
+        install = self.install
+        installed = bool(install and install.reshade_version)
+        if self.api_user_changed:
+            pass  # A re-run after new data arrives must not undo the user's choice.
+        elif recommendation and recommendation.proxy:
             self.reshade_row.select_proxy(recommendation.proxy)
             api = recommendation.rule.graphics_api.upper() if recommendation.rule.graphics_api else "curated"
             self.api_hint = f"Recommended for this game · {api}"
+        elif rules.proxy and not installed:
+            self.reshade_row.select_proxy(rules.proxy)
+            api = rules.graphics_api or rules.proxy
+            api = {"VLK": "Vulkan", "OGL": "OpenGL"}.get(api, api).replace("DX", "DirectX ").replace(", DirectX ", "/")
+            self.api_hint = f"From RHI compatibility data · {api}"
         elif game.engine == "Source Engine 1":
             self.reshade_row.select_proxy("d3d9.dll")
             self.api_hint = "Source Engine 1 · DirectX 9"
         else:
-            install = self.install
             self.reshade_row.select_proxy(
-                installed_reshade_target(install)[0] if install and install.reshade_version else "dxgi.dll"
+                installed_reshade_target(install)[0] if install and installed else "dxgi.dll"
             )
             if not game.executable:
                 self.api_hint = "Choose the game executable to detect its graphics API"
             else:
                 self.api_hint = ""
-        if recommendation and recommendation.executable:
+        rules_exe, rules_named = rules_executable(rules, game.install_dir, game.executables, game.executable)
+        if self.exe_user_changed:
+            self.exe_hint = "ReShade is installed beside this file"
+        elif recommendation and recommendation.executable:
             game.executable = recommendation.executable
             self.exe_hint = "Recommended by ShaderDeck compatibility data"
         elif recommendation and recommendation.executable_missing:
             self.exe_hint = f"Recommended {recommendation.rule.executable} was not found; choose the game executable"
+        elif rules_exe:
+            game.executable = rules_exe
+            self.exe_hint = "Recommended by RHI compatibility data"
+        elif rules_named:
+            target = "/".join(part for part in (str(rules.install_dir or ""), rules.launch_exe or "") if part)
+            self.exe_hint = f"RHI recommends {target}, which was not found; choose the game executable"
         else:
             self.exe_hint = "ReShade is installed beside this file"
         self.reshade_row.load_executables(game)
@@ -311,17 +335,42 @@ class GamePage(Gtk.Box):
     def _match(self) -> None:
         if not self.game:
             return
-        self.renodx = match_renodx(self.state.manifest, self.game, self.state.mods)
+        # Lookups are cached per RuleSet, and a refresh replaces the RuleSet, so this stays current.
+        self.rules = self.services.rules.current.lookup(self.game.name)
+        self.renodx = match_renodx(self.state.manifest, self.game, self.state.mods, self.rules)
+        self._plan_renodx_settings()
         self.luma = match_luma_mod(self.state.manifest, self.game, self.state.luma_mods)
         for match, component in ((self.renodx, "renodx"), (self.luma, "luma")):
             if match.mod and match.mod.url:
                 self.window.ensure_artifact_version(match.mod.url, self.game.id, component)
+
+    @property
+    def install_blocked(self) -> bool:
+        return bool(install_blocked_reason(self.rules))
+
+    def _plan_renodx_settings(self) -> None:
+        game, mod = self.game, self.renodx.mod
+        self.renodx_settings = ""
+        if not game or not mod or not mod.url:
+            return
+        generation, executable = self._generation, game.executable
+        source = Path(mod.url.split("?", 1)[0])
+        installer = self.services.installer
+
+        def done(value: object) -> None:
+            if (generation == self._generation and self.game is game and self.renodx.mod is mod
+                    and game.executable == executable and isinstance(value, str)):
+                self.renodx_settings = value
+                self.renodx_row.refresh()
+
+        run_in_background(lambda: installer.renodx_ini_plan(game, mod, source).summary, done)
 
     def executable_changed(self, executable: Path) -> None:
         if not self.game:
             return
         self.game.executable = executable
         self.api_user_changed = False
+        self.exe_user_changed = True
         self._match()
         self.refresh()
         self.detect_api()
@@ -350,6 +399,8 @@ class GamePage(Gtk.Box):
         recommendation = recommendation_for(self.state.manifest, game)
         if recommendation and recommendation.proxy:
             return
+        if self.rules and self.rules.proxy:
+            return  # RHI's per-game API is more reliable than heuristic detection.
         install = self.install
         if install and install.reshade_version:
             return  # Keep the installed target selected.
@@ -399,8 +450,9 @@ class GamePage(Gtk.Box):
         if not self.game:
             return
         self._chips()
-        self.callout.set_visible(bool(self.warning))
-        self.callout_label.set_label(self.warning or "")
+        callout = callout_text(self.warning, self.rules, bool(self.renodx.mod), bool(self.luma.mod))
+        self.callout.set_visible(bool(callout))
+        self.callout_label.set_label(callout or "")
         self.play_button.set_visible(bool(launch_uri(self.game)))
         self.play_button.set_sensitive(not self.safe_active)
         self.actions.lookup_action("open-prefix").set_enabled(bool(self.game.prefix))
@@ -415,14 +467,15 @@ class GamePage(Gtk.Box):
     def _refresh_setup(self, install: GameInstall | None) -> None:
         game = self.game
         assert game
-        show = bool(game.is_ready and not (install and install.files) and not self.safe_active)
+        show = bool(game.is_ready and not (install and install.files) and not self.safe_active
+                    and not install_blocked_reason(self.rules))
         self.setup_card.set_visible(show)
         self.emphasize_installs = not show
         if not show:
             return
         steps = ["ReShade with add-on support"]
-        mod = self.renodx.mod
-        if mod and mod.url:
+        mod = self.renodx.mod if quick_setup_offers_renodx(self.rules, self.renodx) else None
+        if mod:
             steps.append(f"the {mod.name} RenoDX add-on" if not self.renodx.generic else "the generic engine HDR add-on")
         if self.services.launchers.backend(game):
             steps.append(f"{self.services.launchers.display_name(game)} launch options")
@@ -437,8 +490,7 @@ class GamePage(Gtk.Box):
 
     # -- Install workflows ----------------------------------------------------
     def quick_setup(self) -> None:
-        mod = self.renodx.mod
-        component = "renodx" if mod and mod.url else "reshade"
+        component = "renodx" if quick_setup_offers_renodx(self.rules, self.renodx) else "reshade"
         self.confirm_install(component, then=self._after_quick_install)
 
     def _after_quick_install(self) -> None:
@@ -459,11 +511,20 @@ class GamePage(Gtk.Box):
         if self.selected_proxy() == VULKAN_PROXY and component in ("reshade", "renodx"):
             extra += (" Vulkan support is experimental: ShaderDeck installs the official Vulkan loader beside the game "
                       "and registers ReShade in the game's Wine prefix.")
-        confirm(
-            self.window, "Install mods for a single-player game?",
-            "ReShade add-ons, RenoDX and Luma can trigger anti-cheat. Don't use them in protected online games." + extra,
-            "Install", lambda: self.run_install(component, local_file=local_file, then=then),
-        )
+        blocked = install_blocked_reason(self.rules)
+        if blocked:
+            message(self.window, "Can't install mods in this game", blocked)
+            return
+        install = self.install
+        warnings = install_warnings(self.rules, component, bool(install and install.reshade_version))
+        body = "ReShade add-ons, RenoDX and Luma can trigger anti-cheat. Don't use them in protected online games." + extra
+        run = lambda: self.run_install(component, local_file=local_file, then=then)  # noqa: E731
+        if warnings:
+            # Like RHI: RHI's testers advise against this, so make the user confirm it explicitly.
+            confirm(self.window, "Not recommended for this game", "\n\n".join([*warnings, body]),
+                    "Install Anyway", run, destructive=True)
+            return
+        confirm(self.window, "Install mods for a single-player game?", body, "Install", run)
 
     def _install_reshade(self, game: Game, proxy: str, channel: str, allow_backup: bool) -> object:
         return install_reshade_channel(self.services, self.state, game, proxy, channel, allow_backup)

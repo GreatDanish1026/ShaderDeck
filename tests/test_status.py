@@ -110,3 +110,48 @@ class HealthTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RuleWarningTests(unittest.TestCase):
+    def rules(self, **values):
+        from shaderdeck.rules import GameRules
+        return GameRules(**values)
+
+    def test_clean_strips_warning_emoji(self):
+        from shaderdeck.status import clean_rule_text
+        self.assertEqual(clean_rule_text("\u26a0\ufe0f  Native HDR"), "Native HDR")
+        self.assertEqual(clean_rule_text("\u26a0 Native HDR"), "Native HDR")
+
+    def test_install_warnings_include_reshade_when_it_comes_along(self):
+        from shaderdeck.status import install_warnings
+        rules = self.rules(warnings={"reshade": "R", "renodx": "X"})
+        self.assertEqual(install_warnings(rules, "renodx", reshade_installed=False), ["R", "X"])
+        self.assertEqual(install_warnings(rules, "renodx", reshade_installed=True), ["X"])
+        self.assertEqual(install_warnings(rules, "reshade", reshade_installed=False), ["R"])
+        self.assertEqual(install_warnings(None, "renodx", False), [])
+
+    def test_blocked_only_for_no_addon_games(self):
+        from shaderdeck.status import install_blocked_reason
+        self.assertIsNone(install_blocked_reason(self.rules(warnings={"reshade": "R"})))
+        self.assertEqual(install_blocked_reason(self.rules(reshade_no_addons=True, warnings={"reshade": "\u26a0 R"})), "R")
+
+    def test_callout_lists_warnings_for_offered_mods(self):
+        from shaderdeck.status import callout_text
+        rules = self.rules(warnings={"renodx": "X", "luma": "L"})
+        self.assertEqual(callout_text("Curated", rules, has_renodx=True, has_luma=False), "Curated\n\nX")
+        self.assertIsNone(callout_text(None, rules, has_renodx=False, has_luma=False))
+
+    def test_quick_setup_skips_renodx_with_a_warning(self):
+        from shaderdeck.models import RenoDxMod
+        from shaderdeck.status import ModMatch, quick_setup_offers_renodx
+        match = ModMatch(RenoDxMod(name="X", url="https://example.invalid/x.addon64"))
+        self.assertTrue(quick_setup_offers_renodx(self.rules(), match))
+        self.assertFalse(quick_setup_offers_renodx(self.rules(warnings={"renodx": "no"}), match))
+        self.assertFalse(quick_setup_offers_renodx(None, ModMatch(None)))
+
+    def test_rule_notes(self):
+        from shaderdeck.rules import Note
+        from shaderdeck.status import rule_notes
+        rules = self.rules(notes={"renodx": (Note("\u26a0 Needs a mod", "https://nexus.invalid/1"), Note("Plain"))})
+        self.assertEqual(rule_notes(rules, "renodx"), [("Needs a mod", "https://nexus.invalid/1", None), ("Plain", None, None)])
+        self.assertEqual(rule_notes(rules, "luma"), [])

@@ -17,6 +17,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from . import net
 from .installer import InstallError, Installer, sha256
 from .models import Game, GameInstall, ManagedFile
 from .updates import installed_reshade_target
@@ -169,18 +170,14 @@ class ShaderPackService:
 
     @staticmethod
     def _request(url: str, accept: str | None = None) -> urllib.request.Request:
-        headers = {"User-Agent": "ShaderDeck"}
-        if accept:
-            headers["Accept"] = accept
-        return urllib.request.Request(url, headers=headers)
+        return net.request(url, accept)
 
     def latest_commit(self, pack: ShaderPack, max_age: float = 15 * 60) -> str:
         cached = self._commits.get(pack.id)
         if cached and time.monotonic() - cached[0] < max_age:
             return cached[1]
         url = f"https://api.github.com/repos/{pack.repo}/commits/{pack.branch}"
-        with urllib.request.urlopen(self._request(url, "application/vnd.github.sha"), timeout=20) as response:
-            commit = response.read(64).decode("ascii", "replace").strip()
+        commit = net.fetch(url, accept="application/vnd.github.sha", max_bytes=64).decode("ascii", "replace").strip()
         if not _SHA.fullmatch(commit):
             raise InstallError(f"GitHub returned an unexpected revision for {pack.name}")
         self._commits[pack.id] = (time.monotonic(), commit)

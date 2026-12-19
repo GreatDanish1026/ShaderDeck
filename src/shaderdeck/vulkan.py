@@ -24,6 +24,8 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
+from . import net
+
 VULKAN_PROXY = "vulkan-1.dll"
 LOADER_ARCHIVE_URL = "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip"
 LOADER_VERSION_URL = "https://vulkan.lunarg.com/sdk/latest/windows.json"
@@ -176,11 +178,11 @@ class VulkanLoaderService:
 
     @staticmethod
     def _request(url: str) -> urllib.request.Request:
-        return urllib.request.Request(url, headers={"User-Agent": "ShaderDeck"})
+        return net.request(url)
 
     def latest_version(self) -> str:
-        with urllib.request.urlopen(self._request(LOADER_VERSION_URL), timeout=20) as response:
-            version = str(json.loads(response.read()).get("windows", ""))
+        data = net.fetch_json(LOADER_VERSION_URL)
+        version = str(data.get("windows", "")) if isinstance(data, dict) else ""
         if not re.fullmatch(r"\d+(?:\.\d+){2,3}", version):
             raise VulkanSetupError("Could not determine the latest Vulkan runtime version")
         return version

@@ -7,8 +7,8 @@ from gi.repository import Adw, Gtk
 
 from ...discovery import executable_labels
 from ...models import Game
-from ...status import reshade_view
-from ..widgets import Badge, button, open_file, set_action_button
+from ...status import reshade_view, rule_notes
+from ..widgets import Badge, NotesRow, button, open_file, set_action_button
 
 if TYPE_CHECKING:
     from ..game_page import GamePage
@@ -27,6 +27,9 @@ class ReShadeRow(Adw.ExpanderRow):
         # ExpanderRow packs suffixes from the end, so this shows badge, then button.
         self.add_suffix(self.action)
         self.add_suffix(self.badge)
+
+        self.notes_row = NotesRow()
+        self.add_row(self.notes_row)
 
         self.exe_row = Adw.ComboRow(use_markup=False, title="Game executable")
         self.exe_row.connect("notify::selected", self._exe_changed)
@@ -135,9 +138,10 @@ class ReShadeRow(Adw.ExpanderRow):
             page.state.latest_nightly, page.target_label(), new_target,
         )
         self.set_subtitle(view.subtitle)
+        self.notes_row.show_notes(rule_notes(page.rules, "reshade"))
         self.badge.show_view(view)
-        set_action_button(self.action, view, self.page.emphasize_installs)
-        self.action.set_sensitive(view.action_enabled and not page.busy)
+        set_action_button(self.action, view, self.page.emphasize_installs and not page.install_blocked)
+        self.action.set_sensitive(view.action_enabled and not page.busy and not page.install_blocked)
         # ReShade stays in its original folder, so the executable is fixed
         # while it is installed; the API target can be switched by reinstalling.
         self.api_row.set_sensitive(game.is_ready)

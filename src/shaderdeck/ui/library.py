@@ -48,6 +48,8 @@ class GameRow(Gtk.ListBoxRow):
         super().__init__()
         self.game = game
         self.group = GROUPS[1]
+        # Launchers, tools and DLC that RHI's blacklist names; shown only when a search matches.
+        self.hidden = False
         self.order = (1, game.name.casefold())
         box = Gtk.Box(spacing=12, margin_top=4, margin_bottom=4)
         self.cover = Gtk.Picture(width_request=36, height_request=50, can_shrink=True)
@@ -146,12 +148,18 @@ class Library(Gtk.Box):
     def refresh_rows(self) -> None:
         installs = self.window.services.store.all()
         updates = self.window.state.games_with_updates
+        rules = self.window.services.rules.current
         for game_id, row in self.rows.items():
-            row.update(installs.get(game_id), game_id in updates)
+            install = installs.get(game_id)
+            row.update(install, game_id in updates)
+            row.hidden = (install is None and row.game.store != "Custom"
+                          and rules.is_blacklisted(row.game.name))
+        self.list.invalidate_filter()
         self.list.invalidate_sort()
         self.list.invalidate_headers()
         modded = sum(1 for row in self.rows.values() if row.group == GROUPS[0])
-        text = f"{len(self.rows)} games"
+        shown = sum(1 for row in self.rows.values() if not row.hidden)
+        text = f"{shown} games"
         if modded:
             text += f" · {modded} modded"
         if updates:
@@ -169,7 +177,9 @@ class Library(Gtk.Box):
     # -- ListBox callbacks ---------------------------------------------------------
     def _filter(self, row: Gtk.ListBoxRow) -> bool:
         query = self.search.get_text().casefold().strip()
-        return not query or query in row.game.name.casefold()  # type: ignore[attr-defined]
+        if not query:
+            return not row.hidden  # type: ignore[attr-defined]
+        return query in row.game.name.casefold()  # type: ignore[attr-defined]
 
     @staticmethod
     def _sort(first: Gtk.ListBoxRow, second: Gtk.ListBoxRow) -> int:

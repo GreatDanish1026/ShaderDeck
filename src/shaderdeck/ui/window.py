@@ -46,6 +46,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.scan()
         self.ensure_catalogs()
         run_in_background(self.services.manifests.fetch, self._manifest_loaded)
+        run_in_background(self.services.rules.fetch, self._rules_loaded)
         self._resume_safe_session()
 
     # -- Layout -------------------------------------------------------------------
@@ -66,6 +67,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         section.append("Browse Mods", "win.browse")
         menu.append_section(None, section)
         about = Gio.Menu()
+        about.append("Preferences", "win.preferences")
         about.append("Keyboard Shortcuts", "win.show-help-overlay")
         about.append("About ShaderDeck", "win.about")
         menu.append_section(None, about)
@@ -128,6 +130,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             ("browse", self.show_mod_browser, ["<Control>b"]),
             ("search", lambda: self.library.search.grab_focus(), ["<Control>f"]),
             ("add-game", self.pick_executable, ["<Control>o"]),
+            ("preferences", self.show_preferences, ["<Control>comma"]),
             ("about", self.show_about, []),
         ):
             action = Gio.SimpleAction.new(name, None)
@@ -139,6 +142,11 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         overlay = Gtk.Builder.new_from_string(SHORTCUTS_UI, -1).get_object("help_overlay")
         self.set_help_overlay(overlay)
 
+    def show_preferences(self) -> None:
+        from .preferences import PreferencesDialog
+
+        PreferencesDialog(self).present(self)
+
     def show_about(self) -> None:
         about = Adw.AboutDialog(
             application_name="ShaderDeck", application_icon="io.github.shaderdeck.ShaderDeck",
@@ -147,6 +155,14 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             website="https://github.com/GreatDanish1026/ShaderDeck",
             issue_url="https://github.com/GreatDanish1026/ShaderDeck/issues",
             license_type=Gtk.License.GPL_3_0,
+        )
+        about.add_credit_section("Compatibility data", [
+            "RHI by RankFTW https://github.com/RankFTW/RHI",
+            "RenoDX databases by Scrungus https://github.com/RankFTW/rhi-repo",
+        ])
+        about.add_acknowledgement_section("Thanks to", ["RHI's testers", "The RenoDX and Luma communities"])
+        about.add_legal_section(
+            "RHI game manifest", "RankFTW and RHI contributors", Gtk.License.GPL_3_0, None,
         )
         about.present(self)
 
@@ -176,8 +192,13 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         run_in_background(lambda: self.services.artwork.fetch(url), done)
 
     def _state_changed(self, what: str) -> None:
-        if what in ("catalogs", "manifest"):
-            self.page.catalogs_changed() if what == "catalogs" else self.page.manifest_changed()
+        if what == "catalogs":
+            self.page.catalogs_changed()
+        elif what in ("manifest", "rules"):
+            if what == "rules":
+                self.library.refresh_rows()  # the blacklist may have changed
+            # Rules can change the recommendation (proxy, executable) as well as the match.
+            self.page.manifest_changed()
         elif what == "updates":
             self.library.refresh_rows()
             self._refresh_update_banner()
@@ -270,7 +291,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self._catalog_checked = now
 
         def renodx(value: object) -> None:
-            self.state.mods = list(value)  # type: ignore[arg-type]
+            self.state.raw_mods = list(value)  # type: ignore[arg-type]
+            self._merge_mods()
             self.state.renodx_loaded = True
             self.state.changed("catalogs")
 
@@ -281,6 +303,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
 
         def failed(kind: str) -> Callable[[BaseException], None]:
             def handler(_error: BaseException) -> None:
+                if kind == "renodx":
+                    self._merge_mods()  # the RHI database still offers mods offline
                 setattr(self.state, f"{kind}_loaded", True)
                 self.state.changed("catalogs")
             return handler
@@ -292,6 +316,14 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         if isinstance(value, GameManifest):
             self.state.manifest = value
             self.state.changed("manifest")
+
+    def _rules_loaded(self, _value: object) -> None:
+        self._merge_mods()
+        self.state.changed("rules")
+
+    def _merge_mods(self) -> None:
+        """Views use the wiki catalog merged with the RHI RenoDX database."""
+        self.state.mods = self.services.rules.current.merge_renodx(self.state.raw_mods)
 
     def ensure_versions(self) -> None:
         now = time.monotonic()
@@ -351,15 +383,17 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             self.toast("Checking managed games for updates…")
         services = self.services
         games = {game.id: game for game in self.state.games}
-        manifest, mods, luma_mods = self.state.manifest, list(self.state.mods), list(self.state.luma_mods)
+        manifest, raw_mods, luma_mods = self.state.manifest, list(self.state.raw_mods), list(self.state.luma_mods)
+        rules = services.rules.current
         latest_reshade, latest_nightly = self.state.latest_reshade, self.state.latest_nightly
 
         def work() -> object:
             notes: list[str] = []
-            nonlocal manifest, mods, luma_mods, latest_reshade, latest_nightly
+            nonlocal manifest, raw_mods, luma_mods, rules, latest_reshade, latest_nightly
             for attribute, fetch, label in (
                 ("manifest", services.manifests.fetch, "compatibility data"),
-                ("mods", services.catalog.fetch, "RenoDX catalog"),
+                ("rules", services.rules.fetch, "RHI compatibility rules"),
+                ("raw_mods", services.catalog.fetch, "RenoDX catalog"),
                 ("luma_mods", services.catalog.fetch_luma, "Luma catalog"),
                 ("latest_reshade", services.installer.latest_reshade_version, "ReShade version"),
             ):
@@ -370,12 +404,15 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                     continue
                 if attribute == "manifest":
                     manifest = value
-                elif attribute == "mods":
-                    mods = value
+                elif attribute == "rules":
+                    rules = value
+                elif attribute == "raw_mods":
+                    raw_mods = value
                 elif attribute == "luma_mods":
                     luma_mods = value
                 else:
                     latest_reshade = value
+            mods = rules.merge_renodx(raw_mods)
             installs = services.store.all()
             if any(install.reshade_channel == "nightly" for install in installs.values()):
                 try:
@@ -398,7 +435,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                     updates.append(PendingUpdate(game, "reshade", latest_reshade))
                 components: list[tuple[str, RenoDxMod | LumaMod | None]] = []
                 if install.renodx_name:
-                    components.append(("renodx", resolve_renodx(manifest, game, mods)))
+                    components.append(("renodx", resolve_renodx(manifest, game, mods, rules.lookup(game.name))))
                 if install.luma_name:
                     components.append(("luma", resolve_luma(manifest, game, luma_mods)))
                 baseline = False
@@ -432,17 +469,20 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                             updates.append(PendingUpdate(game, f"shaders:{pack_id}", commit))
                     except Exception:  # noqa: BLE001
                         notes.append(f"{game.name}: could not check shader packs")
-            return updates, notes, manifest, mods, luma_mods, latest_reshade, latest_nightly
+            return updates, notes, manifest, raw_mods, mods, luma_mods, latest_reshade, latest_nightly
 
         def done(value: object) -> None:
-            updates, notes, manifest_value, mods_value, luma_value, stable, nightly = value  # type: ignore[misc]
+            updates, notes, manifest_value, raw_value, mods_value, luma_value, stable, nightly = value  # type: ignore[misc]
             state = self.state
             state.update_check_running = False
-            state.manifest, state.mods, state.luma_mods = manifest_value, mods_value, luma_value
+            state.manifest, state.luma_mods = manifest_value, luma_value
+            state.raw_mods, state.mods = raw_value, mods_value
             state.renodx_loaded = state.luma_loaded = True
             state.latest_reshade, state.latest_nightly = stable, nightly
             state.pending_updates = list(updates)
             state.changed("updates")
+            # Re-match only: re-applying the recommendation would undo a proxy the user picked.
+            state.changed("catalogs")
             if interactive:
                 if updates:
                     self.update_all()
@@ -657,6 +697,7 @@ SHORTCUTS_UI = """<?xml version="1.0" encoding="UTF-8"?>
             <child><object class="GtkShortcutsShortcut"><property name="title">Search games</property><property name="accelerator">&lt;Control&gt;f</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Rescan libraries</property><property name="accelerator">F5</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Browse mods</property><property name="accelerator">&lt;Control&gt;b</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Preferences</property><property name="accelerator">&lt;Control&gt;comma</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Add a game executable</property><property name="accelerator">&lt;Control&gt;o</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Keyboard shortcuts</property><property name="accelerator">&lt;Control&gt;question</property></object></child>
             <child><object class="GtkShortcutsShortcut"><property name="title">Quit</property><property name="accelerator">&lt;Control&gt;q</property></object></child>

@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 from gi.repository import Adw, GLib, Gtk
 
 from ...downloads import downloads_dir, find_new_download, source_label
-from ...status import luma_view, renodx_view
-from ..widgets import Badge, button, confirm, open_file, open_uri, set_action_button
+from ...status import luma_view, renodx_view, rule_notes
+from ..widgets import Badge, NotesRow, button, confirm, open_file, open_uri, set_action_button
 
 if TYPE_CHECKING:
     from ..game_page import GamePage
@@ -27,10 +27,18 @@ class RenoDXRow(Adw.ExpanderRow):
         self.add_suffix(self.action)
         self.add_suffix(self.badge)
 
+        self.notes_row = NotesRow()
+        self.add_row(self.notes_row)
+
         self.source_row = Adw.ActionRow(use_markup=False, title="Mod page", activatable=True)
         self.source_row.add_suffix(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
         self.source_row.connect("activated", lambda *_: self._open_source())
         self.add_row(self.source_row)
+
+        # What the install writes to ReShade.ini [renodx] and Engine.ini for this game.
+        self.settings_row = Adw.ActionRow(use_markup=False, subtitle_lines=0)
+        self.settings_row.set_title("Game settings")
+        self.add_row(self.settings_row)
 
         # Shown while waiting for a browser download from Nexus or Discord.
         self.watch_row = Adw.ActionRow(use_markup=False, title="Waiting for the download")
@@ -77,9 +85,16 @@ class RenoDXRow(Adw.ExpanderRow):
         view = renodx_view(game, install, page.health, page.renodx, latest, page.state.renodx_loaded)
         self.set_subtitle(view.subtitle)
         self.badge.show_view(view)
-        set_action_button(self.action, view, self.page.emphasize_installs)
-        self.action.set_sensitive(view.action_enabled and not page.busy)
-        self.set_enable_expansion(bool(mod or (install and install.renodx_name)))
+        set_action_button(self.action, view, self.page.emphasize_installs and not page.install_blocked)
+        self.action.set_sensitive(view.action_enabled and not page.busy and not page.install_blocked)
+        notes = rule_notes(page.rules, "renodx")
+        self.notes_row.show_notes(notes)
+        self.set_enable_expansion(bool(mod or (install and install.renodx_name) or notes))
+        summary = page.renodx_settings
+        self.settings_row.set_visible(bool(summary and mod))
+        if summary:
+            applied = bool(install and install.renodx_name)
+            self.settings_row.set_subtitle(summary + ("" if applied else "\nApplied when RenoDX is installed"))
         manual = bool(mod and not mod.url and mod.source_url)
         if mod and mod.source_url:
             label = source_label(mod.source_url)
@@ -197,6 +212,8 @@ class LumaRow(Adw.ExpanderRow):
         # ExpanderRow packs suffixes from the end, so this shows badge, then button.
         self.add_suffix(self.action)
         self.add_suffix(self.badge)
+        self.notes_row = NotesRow()
+        self.add_row(self.notes_row)
         self.source_row = Adw.ActionRow(use_markup=False, title="Open mod page", activatable=True)
         self.source_row.add_suffix(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
         self.source_row.connect("activated", lambda *_: self._open_source())
@@ -224,10 +241,12 @@ class LumaRow(Adw.ExpanderRow):
             subtitle += f"\n{mod.notes}"
         self.set_subtitle(subtitle)
         self.badge.show_view(view)
-        set_action_button(self.action, view, self.page.emphasize_installs)
-        self.action.set_sensitive(view.action_enabled and not page.busy)
+        set_action_button(self.action, view, self.page.emphasize_installs and not page.install_blocked)
+        self.action.set_sensitive(view.action_enabled and not page.busy and not page.install_blocked)
         has_install = bool(install and install.luma_name)
-        self.set_enable_expansion(bool((mod and mod.source_url) or has_install))
+        notes = rule_notes(page.rules, "luma")
+        self.notes_row.show_notes(notes)
+        self.set_enable_expansion(bool((mod and mod.source_url) or has_install or notes))
         self.source_row.set_visible(bool(mod and mod.source_url))
         if mod and mod.source_url:
             self.source_row.set_subtitle(mod.source_url)

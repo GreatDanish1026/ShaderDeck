@@ -315,7 +315,7 @@ class InstallerTests(unittest.TestCase):
         reshade = (exe.parent / "ReShade.ini").read_text()
         self.assertIn("[renodx]", reshade)
         self.assertIn("Set_Path=0", reshade)
-        self.assertIn("Upgrade_R10G10B10A2_UNORM=0", reshade)
+        self.assertIn("Upgrade_R10G10B10A2_UNORM=\n", reshade)
         engine_ini = prefix / "drive_c/users/steamuser/AppData/Local/MyProject/Saved/Config/Windows/Engine.ini"
         self.assertIn("r.HDR.EnableHDROutput=1", engine_ini.read_text())
         self.assertIn("r.LUT.UpdateEveryFrame=1", engine_ini.read_text())

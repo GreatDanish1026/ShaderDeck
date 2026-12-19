@@ -13,6 +13,9 @@ from .installer import InstallStore, Installer
 from .launchers import LaunchManager
 from .manifest import ManifestService
 from .reshade_channels import ReShadeChannelService
+from .rules import RulesService
+from .settings import Settings
+from . import net
 from .safe_launch import SafeModeManager
 from .shaders import ShaderPackService
 
@@ -23,8 +26,11 @@ class Services:
     cache: Path = field(default_factory=cache_dir)
 
     def __post_init__(self) -> None:
+        self.settings = Settings(self.data / "settings.json")
+        net.configure(self.cache, self.settings.github_token)
+        self.rules = RulesService()
         self.store = InstallStore(self.data / "installs.json")
-        self.installer = Installer(self.cache, self.store)
+        self.installer = Installer(self.cache, self.store, self.rules)
         self.backups = BackupService(self.store)
         self.catalog = CatalogService(self.cache)
         self.manifests = ManifestService(self.cache)

@@ -10,12 +10,14 @@ The application is designed for Bazzite and other gaming-focused Linux distribut
 - **Game discovery** for Steam (native and Flatpak, every library folder), Heroic (Epic, GOG, Amazon) and Lutris (native and Flatpak), plus any Windows `.exe` you add. A full scan takes well under a second.
 - **ReShade** Stable or Nightly, 32- or 64-bit from the executable's PE header, as `dxgi`, `d3d11`, `d3d10`, `d3d9` or `opengl32`. The graphics API is detected from the executable and engine DLLs, and curated rules can override it.
 - **Vulkan (experimental).** Windows Vulkan games get ReShade as a Vulkan layer: the official Khronos loader beside the game, the layer manifest, and an implicit-layer entry in the Wine prefix registry. The registry is edited as text, so Wine is never run against a Proton prefix.
-- **RenoDX and Luma** matched from their live catalogs and a curated, schema-validated game manifest. Add-ons hosted on Nexus Mods or Discord open in your browser, and ShaderDeck spots the finished download in your Downloads folder and offers to install it.
+- **RenoDX and Luma** matched from their live catalogs, RHI's RenoDX database and a curated, schema-validated game manifest. Add-ons hosted on Nexus Mods or Discord open in your browser, and ShaderDeck spots the finished download in your Downloads folder and offers to install it.
+- **Per-game compatibility data from [RHI](https://github.com/RankFTW/RHI).** Warnings before installs RHI's testers advise against (for example RenoDX in games with well-tuned native HDR), notes and links for each mod, the right install folder and graphics API for games that need one, per-game UE-Extended and Unity settings for RenoDX, and launchers and tools hidden from the library. RHI's manifest ships with ShaderDeck; everything refreshes from GitHub and is cached for offline use.
 - **Shader packs.** Fourteen curated collections, including the Lilium and Simple HDR packs, install into per-pack folders beside ReShade and update from their repositories. Only the official repository provides the shared `ReShade.fxh` headers.
 - **Launch options** for Steam, Heroic and Lutris: the DLL override plus `PROTON_ENABLE_WAYLAND=1` and `PROTON_ENABLE_HDR=1`, keeping your existing options. Steam rewrites its config when it exits, so ShaderDeck offers to close Steam first and lets you re-apply options Steam reverted.
 - **Safety.** Every managed file is checksummed, replaced files are backed up and restored, and modified files are never deleted. Launcher settings changed outside ShaderDeck are left untouched.
 - **Maintenance.** Verify and repair, portable `.shaderdeck.zip` backups, reusable ReShade INI templates, RenoDX peak brightness, launching a game without mods, and a guarded Update All across every managed game.
 - **Drag and drop** for INI templates, RenoDX add-ons, backups and game executables.
+- **Gentle on GitHub.** Responses are cached and revalidated with ETags, the last good copy is used offline, and an optional GitHub token in Preferences raises the API limit from 60 to 5,000 requests an hour.
 
 ## Run from the source tree
 
@@ -82,11 +84,17 @@ Portable backups contain only ShaderDeck-managed files beneath the selected game
 - `src/shaderdeck/status.py`: what each component shows, computed without GTK
 - `src/shaderdeck/downloads.py`: recognizing add-ons downloaded from Nexus Mods or Discord
 - `src/shaderdeck/catalog.py`, `manifest.py`, `api_detection.py`, `updates.py`: matching, curated rules, renderer detection and updates
+- `src/shaderdeck/rules.py`: RHI's compatibility data (RHI manifest bundled in `resources/rhi-manifest.json`; the RenoDX databases are downloaded and cached)
+- `src/shaderdeck/net.py`, `settings.py`: cached HTTP with ETags and the optional GitHub token
 - `src/shaderdeck/backups.py`, `safe_launch.py`, `ini_templates.py`, `drop_imports.py`: maintenance features
 - `src/shaderdeck/host.py`: host processes and commands, also from inside Flatpak
 - `src/shaderdeck/ui/`: GTK 4 / libadwaita interface (window, library, game page, one module per section)
 - `tests/`: unit tests that need only the standard library (PyYAML for Lutris tests)
 
-## Data sources
+## Data sources and credits
 
-ShaderDeck uses the official ReShade downloads and the public RenoDX and Luma Framework catalogs. It is not affiliated with ReShade, RenoDX, Luma Framework, RHI, LeShade, Valve, or Bazzite.
+ShaderDeck uses the official ReShade downloads and the public RenoDX and Luma Framework catalogs.
+
+Per-game compatibility data comes from [RHI](https://github.com/RankFTW/RHI) by RankFTW, the Windows tool that ShaderDeck brings to Linux: its game manifest (GPL-3.0, like ShaderDeck), and the RenoDX databases (named mods, UE-Extended, Unity and Source games) made by Scrungus and published in [rhi-repo](https://github.com/RankFTW/rhi-repo). ShaderDeck reads them as published, so corrections belong upstream. Thank you to RankFTW, Scrungus and RHI's testers.
+
+ShaderDeck is not affiliated with ReShade, RenoDX, Luma Framework, RHI, LeShade, Valve, or Bazzite.

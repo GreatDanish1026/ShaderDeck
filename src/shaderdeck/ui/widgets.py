@@ -184,3 +184,38 @@ def open_folder(path: Path) -> None:
 
 def open_uri(uri: str) -> None:
     Gio.AppInfo.launch_default_for_uri(uri, None)
+
+
+class NotesRow(Adw.ActionRow):
+    """RHI's per-game notes for one mod, with a button for each linked page."""
+
+    def __init__(self) -> None:
+        super().__init__(use_markup=False, subtitle_lines=0)
+        # RHI writes for its own UI ("RHI handles…"), so name the source.
+        self.set_title("Notes from RHI")
+        self.add_prefix(Gtk.Image.new_from_icon_name("dialog-information-symbolic"))
+        self._links: list[Gtk.Widget] = []
+        self._shown: list[tuple[str, str | None, str | None]] = []
+        self.set_visible(False)
+
+    def show_notes(self, notes: list[tuple[str, str | None, str | None]]) -> None:
+        """notes: (text, url, label) from status.rule_notes; hides the row when empty."""
+        self.set_visible(bool(notes))
+        if notes == self._shown:
+            return
+        self._shown = list(notes)
+        for widget in self._links:
+            self.remove(widget)
+        self._links = []
+        self.set_subtitle("\n\n".join(text for text, _url, _label in notes if text))
+        for _text, url, label in notes:
+            if url:
+                if not label:
+                    from ..downloads import source_label
+                    where = source_label(url)
+                    label = "Open Link" if where == "the source page" else f"Open {where}"
+                link = button(label, lambda url=url: open_uri(url), flat=True,
+                              tooltip=url)
+                link.set_valign(Gtk.Align.CENTER)
+                self.add_suffix(link)
+                self._links.append(link)
