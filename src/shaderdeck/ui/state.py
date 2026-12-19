@@ -25,7 +25,7 @@ class PendingUpdate:
         if self.component.startswith("shaders:"):
             return "Shader pack"
         return {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma",
-                "limiter": "Frame limiter", "reframework": "REFramework"}.get(self.component, self.component)
+                "limiter": "Frame limiter", "reframework": "REFramework", "asi": "ASI Loader"}.get(self.component, self.component)
 
 
 @dataclass

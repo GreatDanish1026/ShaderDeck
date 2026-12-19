@@ -11,7 +11,7 @@ from ..api_detection import GraphicsApiDetection, detect_graphics_api
 from ..installer import FileConflict, InstallError, pe_architecture
 from ..launchers import LaunchOptionError
 from ..manifest import recommendation_for
-from .. import net, reframework
+from .. import asi_loader, net, reframework
 from ..limiters import Limiter, limiter_for, release_tag
 from ..models import Game, GameInstall, InstallHealth
 from ..rules import GameRules, rules_executable
@@ -26,6 +26,7 @@ from .sections.addons import LumaRow, RenoDXRow
 from .sections.launch import LaunchGroup
 from .sections.limiter import LimiterRow
 from .sections.reframework import ReFrameworkRow
+from .sections.asi_loader import AsiLoaderRow
 from .sections.maintenance import MaintenanceGroup
 from .sections.reshade import ReShadeRow
 from .sections.shaders import ShaderPacksRow
@@ -44,7 +45,7 @@ API_CHOICES = [
     ("Vulkan (experimental)", VULKAN_PROXY),
 ]
 COMPONENT_NAMES = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "Frame limiter",
-                   "reframework": "REFramework"}
+                   "reframework": "REFramework", "asi": "ASI Loader"}
 
 
 def install_limiter(services, state, game: Game, limiter: Limiter, allow_backup: bool,
@@ -67,6 +68,17 @@ def install_reframework(services, state, game: Game, allow_backup: bool, release
         version = None
     release = release or state.artifact_versions.get(reframework.URL)
     return services.installer.install_reframework(game, allow_backup, release, version=version)
+
+
+def install_asi(services, state, game: Game, dll_name: str, allow_backup: bool, release: str | None = None) -> object:
+    """Install the Ultimate ASI Loader as dll_name (blocking), recording the release GitHub reports."""
+    bits = pe_architecture(game.executable)  # type: ignore[arg-type]
+    try:
+        version = net.github_latest_tag(asi_loader.REPO)
+    except OSError:
+        version = None
+    release = release or state.artifact_versions.get(asi_loader.url(bits))
+    return services.installer.install_asi_loader(game, dll_name, allow_backup, release, version=version)
 
 
 def install_reshade_channel(services, state, game: Game, proxy: str, channel: str, allow_backup: bool) -> object:
@@ -149,8 +161,9 @@ class GamePage(Gtk.Box):
         self.limiter_row = LimiterRow(self)
         self.shaders_row = ShaderPacksRow(self)
         self.reframework_row = ReFrameworkRow(self)
+        self.asi_row = AsiLoaderRow(self)
         for row in (self.reframework_row, self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row,
-                    self.shaders_row):
+                    self.shaders_row, self.asi_row):
             self.mods_group.add(row)
         content.append(self.mods_group)
 
@@ -376,6 +389,8 @@ class GamePage(Gtk.Box):
         install = self.install
         if self.game.engine == reframework.ENGINE or (install and install.reframework_name):
             self.window.ensure_artifact_version(reframework.URL, self.game.id, "reframework")
+        if install and install.asi_url:
+            self.window.ensure_artifact_version(install.asi_url, self.game.id, "asi")
         limiter_url = self.limiter_url()
         if limiter_url:
             self.window.ensure_artifact_version(limiter_url, self.game.id, "limiter")
@@ -509,7 +524,7 @@ class GamePage(Gtk.Box):
         self.actions.lookup_action("remove-all").set_enabled(bool(install and install.files) and not self.busy and not self.safe_active)
         self._refresh_setup(install)
         for section in (self.reframework_row, self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row,
-                        self.shaders_row,
+                        self.shaders_row, self.asi_row,
                         self.launch_group, self.maintenance_group):
             section.refresh()
         self.mods_group.set_sensitive(not self.safe_active)
@@ -565,6 +580,12 @@ class GamePage(Gtk.Box):
             current = self.install.limiter_id if self.install else None
             if current and current != limiter.id:
                 extra += f" {limiter.name} replaces {self.limiter(current).name}: only one limiter can be installed."
+        asi_target = self._asi_target(component)
+        if component.startswith("asi"):
+            if self.install and self.install.asi_dll and asi_target != self.install.asi_dll:
+                extra += f" The ASI Loader moves from {self.install.asi_dll} to {asi_target}."
+            elif not (self.install and self.install.asi_dll):
+                extra += f" The ASI Loader is installed as {asi_target}."
         if needs_reframework_first(self.game, self.install, component):
             extra += " REFramework (dinput8.dll) is installed first: RE Engine games need it before ReShade."
         reshade_comes_along = bool(limiter and not (self.install and self.install.reshade_version))
@@ -576,9 +597,9 @@ class GamePage(Gtk.Box):
             message(self.window, "Can't install mods in this game", blocked)
             return
         install = self.install
-        warnings = install_warnings(self.rules, limiter.rules_key if limiter else component,
+        warnings = install_warnings(self.rules, limiter.rules_key if limiter else component.split(":")[0],
                                     bool(install and install.reshade_version) or component == "reframework")
-        body = "ReShade add-ons, RenoDX and Luma can trigger anti-cheat. Don't use them in protected online games." + extra
+        body = "Mods can trigger anti-cheat. Don't use them in protected online games." + extra
         run = lambda: self.run_install(component, local_file=local_file, then=then)  # noqa: E731
         if warnings:
             # Like RHI: RHI's testers advise against this, so make the user confirm it explicitly.
@@ -586,6 +607,13 @@ class GamePage(Gtk.Box):
                     "Install Anyway", run, destructive=True)
             return
         confirm(self.window, "Install mods for a single-player game?", body, "Install", run)
+
+    def _asi_target(self, component: str) -> str | None:
+        """The DLL name an ASI Loader action uses: the picked name to rename, else the installed one."""
+        installed = self.install.asi_dll if self.install else None
+        if component == "asi" and installed:
+            return installed
+        return self.asi_row.selected_name()
 
     def _install_reshade(self, game: Game, proxy: str, channel: str, allow_backup: bool) -> object:
         return install_reshade_channel(self.services, self.state, game, proxy, channel, allow_backup)
@@ -613,12 +641,13 @@ class GamePage(Gtk.Box):
         needs_reshade = bool((component == "renodx" or limiter) and not (install and install.reshade_version))
         if (component in ("reshade", "renodx") or needs_reshade) and not self._guard_vulkan(proxy):
             return
-        name = limiter.name if limiter else COMPONENT_NAMES.get(component, component)
+        name = limiter.name if limiter else COMPONENT_NAMES.get(component.split(":")[0], component)
+        asi_target = self._asi_target(component) if component.startswith("asi") else None
         label = f"ReShade and {name}" if needs_reshade else name
         reframework_first = needs_reframework_first(game, install, component)
         if reframework_first:
             label = f"REFramework, {label}" if needs_reshade else f"REFramework and {label}"
-        changes_dlls = reframework_first or component == "reframework"
+        changes_dlls = reframework_first or component == "reframework" or component.startswith("asi")
         self.set_busy(True, f"Installing {label}…")
 
         def work() -> object:
@@ -626,6 +655,8 @@ class GamePage(Gtk.Box):
                 result = install_reframework(self.services, self.state, game, allow_backup)
                 if component == "reframework":
                     return result
+            if asi_target:
+                return install_asi(self.services, self.state, game, asi_target, allow_backup)
             if component == "reshade":
                 return self._install_reshade(game, proxy, channel, allow_backup)
             if limiter:
@@ -679,7 +710,10 @@ class GamePage(Gtk.Box):
                           then: Callable[[], None] | None) -> None:
         confirm(
             self.window, f"{path.name} already exists",
-            "ShaderDeck didn't create this file. It can keep a timestamped backup and put it back when you remove the mod.",
+            (f"ShaderDeck didn't create this file. The ASI Loader takes its name and keeps loading it as "
+             f"{asi_loader.hooked_name(path.name)}; the original comes back when you remove the loader."
+             if component.startswith("asi") and not asi_loader.is_asi_loader(path) else
+             "ShaderDeck didn't create this file. It can keep a timestamped backup and put it back when you remove the mod."),
             "Back Up and Continue",
             lambda: self.run_install(component, True, local_file, then),
         )
@@ -704,8 +738,8 @@ class GamePage(Gtk.Box):
                 self.renodx_row.install()
             else:
                 self.window.error("The installed RenoDX add-on is no longer in the catalog, so it can't be repaired automatically.")
-        elif component == "reframework":
-            self.confirm_install("reframework")
+        elif component in ("reframework", "asi"):
+            self.confirm_install(component)
         elif component == "limiter":
             install = self.install
             if install and install.limiter_id:
@@ -840,7 +874,7 @@ class GamePage(Gtk.Box):
                 note = f"Files removed, but launch options need attention: {error}"
         self.after_change()
         self.window.toast(note or (f"{COMPONENT_NAMES.get(component or '', 'Mods')} removed" if component else "All mods removed"))
-        if component == "reframework":
+        if component in ("reframework", "asi"):
             self.sync_launch_options()
 
     # -- Launch -----------------------------------------------------------------

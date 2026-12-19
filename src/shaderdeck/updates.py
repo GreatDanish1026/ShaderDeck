@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import asi_loader
 from .catalog import generic_source, generic_ue_extended, generic_unity, match_luma, match_mod
 from .installer import UE_EXTENDED_FILENAME, InstallError, pe_architecture
 from .manifest import GameManifest, match_manifest_luma, match_manifest_renodx
@@ -26,10 +27,11 @@ def installed_reshade_target(install: GameInstall) -> tuple[str, Path | None]:
 
 # Windows DLL names Wine also ships as builtins. A mod file with one of these names beside the
 # game only loads if Wine prefers it ("n,b"), so each needs a WINEDLLOVERRIDES entry.
+
 SYSTEM_DLL_NAMES = PROXY_FILENAMES | {
     "d3d12.dll", "dinput8.dll", "winmm.dll", "version.dll", "dbghelp.dll", "winhttp.dll",
     "dsound.dll", "xinput1_3.dll", "xinput1_4.dll", "bink2w64.dll",
-}
+} | asi_loader.ALL_NAMES
 
 
 def launch_dlls(install: GameInstall | None, base_proxy: str) -> str:

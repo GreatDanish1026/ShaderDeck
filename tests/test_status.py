@@ -221,3 +221,22 @@ class ReFrameworkViewTests(unittest.TestCase):
         self.assertFalse(needs_reframework_first(self.game, with_ref, "reshade"))
         other = Game(id="o", name="Other", store="Steam", install_dir=Path("/o"))
         self.assertFalse(needs_reframework_first(other, None, "reshade"))
+
+
+class AsiViewTests(unittest.TestCase):
+    def test_states(self):
+        from shaderdeck.status import asi_name_action, asi_plugins_text, asi_view
+        game = Game(id="g", name="G", store="Steam", install_dir=Path("/g"),
+                    executable=Path("/g/g.exe"), executables=[Path("/g/g.exe")])
+        view = asi_view(game, None, None, None, 0)
+        self.assertEqual((view.badge, view.action), ("Optional", "Install"))
+        install = GameInstall(game_id="g", game_name="G", executable="/g/g.exe", asi_dll="version.dll",
+                              asi_name="Ultimate ASI Loader v10.1.4", asi_url="u", asi_release="v10.1.4")
+        view = asi_view(game, install, None, "v10.1.4", 1)
+        self.assertEqual(view.subtitle, "Ultimate ASI Loader v10.1.4 · version.dll · 1 plugin")
+        self.assertEqual(asi_view(game, install, None, "v10.2", 3).action, "Update")
+        self.assertEqual(asi_name_action(install, "winmm.dll"), "Rename")
+        self.assertIsNone(asi_name_action(install, "VERSION.dll"))
+        self.assertIsNone(asi_name_action(None, "winmm.dll"))
+        self.assertTrue(asi_plugins_text(0).startswith("No plugins yet"))
+        self.assertTrue(asi_plugins_text(2).startswith("2 plugins"))

@@ -38,6 +38,12 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   games (discovery: `re_chunk_000.pak` at the root). Installed automatically before ReShade/RenoDX/Luma/
   a limiter when ReShade isn't installed yet (`status.needs_reframework_first`); survives ReShade removal
   (`uninstall(keep=...)`); `ui/sections/reframework.py` (shown for RE Engine or when installed).
+- `asi_loader.py` + `Installer.install_asi_loader(game, dll_name)`: Ultimate ASI Loader (component `"asi"`,
+  record `asi_dll/asi_name/asi_url/asi_release`), `ui/sections/asi_loader.py` (last Mods row: "Install as"
+  name picker, plugin count, Open Folder). An unmanaged game file with the chosen name is chained: copied
+  to `<name>Hooked.dll` (managed, component "asi") and backed up; a mod's own loader copy is just backed up.
+  Removal restores both; renaming moves it. RHI's `RESERVED` names (Cyberpunk version/winmm) are refused.
+  ReShade's proxy copy refuses DLLs owned by REFramework or the ASI Loader (`_claim_dll(only=...)`).
 - Extra DLLs: the launchers' `proxy` string may list several DLLs ("dxgi.dll,dinput8.dll" →
   `WINEDLLOVERRIDES="dxgi,dinput8=n,b"`, Lutris one key each). `updates.launch_dlls(install, proxy)` adds
   every managed file named in `SYSTEM_DLL_NAMES`; `GamePage.sync_launch_options()` re-applies managed
@@ -310,7 +316,8 @@ REFramework; the generic per-component record is still open, components still ge
 - OptiScaler (optiscaler/OptiScaler; nightly, forks): `dxgi.dll` (Vulkan games: `winmm.dll`) +
   `OptiScaler.ini` + DLSS/nvngx files. Popular on Linux (FSR4 on RDNA4, DLSS→FSR/XeSS). Large:
   RHI's OptiScaler code is ~6,000 lines (staging, ini editor, presets in `optiscaler_presets.json`).
-- Ultimate ASI Loader (ThirteenAG; `Ultimate-ASI-Loader_x64.zip`): installs under a chosen system DLL
+- Ultimate ASI Loader (DONE 2026-12-19; not yet tried in a live game; loading ReShade as an `.asi` is not
+  offered yet) (ThirteenAG; `Ultimate-ASI-Loader_x64.zip`): installs under a chosen system DLL
   name; an existing file becomes `<name>Hooked.dll` and is still loaded. Lets ReShade/OptiScaler load
   as `.asi`.
 - Custom DLLs (Special K and others) under any name, with backup.

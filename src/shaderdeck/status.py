@@ -386,3 +386,34 @@ def needs_reframework_first(game: Game, install: GameInstall | None, component: 
     reshade_installed = bool(install and install.reshade_version)
     return component in ("reshade", "renodx", "luma") or component.startswith("limiter:") \
         if not reshade_installed else False
+
+
+# -- Ultimate ASI Loader ----------------------------------------------------------------------
+def asi_plugins_text(count: int) -> str:
+    if count == 0:
+        return "No plugins yet. Put .asi files in the game folder or its scripts folder."
+    return f"{count} plugin{'s' if count != 1 else ''} in the game folder and its scripts, plugins and update folders"
+
+
+def asi_view(
+    game: Game, install: GameInstall | None, health: InstallHealth | None,
+    latest_release: str | None, plugins: int,
+) -> ComponentView:
+    from .asi_loader import SUMMARY
+
+    if install and install.asi_dll:
+        name = install.asi_name or "Ultimate ASI Loader"
+        if _needs_repair(health, "asi"):
+            return ComponentView("Repair needed", ERROR, name, "Repair", game.is_ready, removable=True)
+        detail = f"{name} · {install.asi_dll} · {plugins} plugin{'s' if plugins != 1 else ''}"
+        if artifact_update_available(install, "asi", install.asi_url, latest_release):
+            return ComponentView("New release", ACCENT, detail, "Update", game.is_ready, removable=True)
+        return ComponentView("Installed", SUCCESS, detail, None, False, removable=True)
+    return ComponentView("Optional", NEUTRAL, SUMMARY, "Install", game.is_ready)
+
+
+def asi_name_action(install: GameInstall | None, selected: str | None) -> str | None:
+    """"Rename" when the loader is installed under another name than the one picked."""
+    if not install or not install.asi_dll or not selected:
+        return None
+    return None if selected.casefold() == install.asi_dll.casefold() else "Rename"

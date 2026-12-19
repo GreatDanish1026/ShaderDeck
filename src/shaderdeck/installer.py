@@ -17,7 +17,7 @@ from . import net
 
 from .ini_templates import parse_ini_template
 from .limiters import Limiter, is_pe_file
-from . import reframework
+from . import asi_loader, reframework
 from .rules import EMPTY as EMPTY_RULES, UE_RENODX_DEFAULTS, GameRules, RulesService, unreal_major
 from .vulkan import (
     LAYER_KEYS, VULKAN_PROXY, LayerRegistration, VulkanLoaderService, add_layer,
@@ -615,6 +615,7 @@ class Installer:
             current_paths = self._install_vulkan_layer(game, source, install, allow_backup, target_dir)
         else:
             proxy_path = target_dir / proxy_name
+            self._claim_dll(install, proxy_path, "reshade", only={"reframework", "asi"})
             self._record_copy(source, proxy_path, "reshade", install, allow_backup)
             current_paths = {proxy_path}
             self._remove_vulkan_layer(install)
@@ -995,14 +996,80 @@ class Installer:
         return install
 
     @staticmethod
-    def _claim_dll(install: GameInstall, destination: Path, component: str) -> None:
-        """Refuse to take a DLL name another ShaderDeck component already owns in this game."""
+    def _claim_dll(install: GameInstall, destination: Path, component: str,
+                   only: set[str] | None = None) -> None:
+        """Refuse to take a DLL name another ShaderDeck component already owns in this game.
+
+        only: refuse just these owners (ReShade's proxy may be layered over by Luma on purpose)."""
         owner = next((item.component for item in install.files
-                      if Path(item.path) == destination and item.component != component), None)
+                      if Path(item.path) == destination and item.component != component
+                      and (only is None or item.component in only)), None)
         if owner:
-            names = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "the frame limiter",
-                     "reframework": "REFramework"}
+            names = {**asi_loader.COMPONENT_NAMES, "asi": "the ASI Loader"}
             raise InstallError(f"{destination.name} is already used by {names.get(owner, owner)} in this game")
+
+    @staticmethod
+    def dll_owners(install: GameInstall | None, directory: Path) -> dict[str, str]:
+        """Managed files directly in `directory`: lower-case file name → component."""
+        if not install:
+            return {}
+        return {Path(item.path).name.casefold(): item.component for item in install.files
+                if Path(item.path).parent == directory}
+
+    def install_asi_loader(
+        self, game: Game, dll_name: str, allow_backup: bool = False, release: str | None = None,
+        source: Path | None = None, version: str | None = None,
+    ) -> GameInstall:
+        """Install the Ultimate ASI Loader beside the exe as `dll_name`.
+
+        A game file already using that name is kept as <name>Hooked.dll, which the loader still loads;
+        a mod's own copy of the loader is simply replaced. Both come back when the loader is removed."""
+        if not game.executable:
+            raise InstallError("Select a Windows game executable first")
+        bits = pe_architecture(game.executable)
+        allowed = {name.casefold(): name for name in asi_loader.names_for(bits)}
+        if dll_name.casefold() not in allowed:
+            raise InstallError(f"The ASI Loader can't be installed as {dll_name} in a {bits}-bit game")
+        dll_name = allowed[dll_name.casefold()]
+        reserved = {name.casefold(): mod for name, mod in asi_loader.RESERVED.get(game.name, {}).items()}
+        if dll_name.casefold() in reserved:
+            raise InstallError(f"{dll_name} is kept free for {reserved[dll_name.casefold()]} in {game.name}")
+        if source is None:
+            with tempfile.TemporaryDirectory(prefix="shaderdeck-asi-") as temporary:
+                archive = self._download(asi_loader.url(bits), Path(temporary) / "Ultimate-ASI-Loader.zip")
+                return self.install_asi_loader(game, dll_name, allow_backup, release, archive, version)
+        with tempfile.TemporaryDirectory(prefix="shaderdeck-asi-") as temporary:
+            try:
+                dll = reframework.extract_dll(source, Path(temporary) / asi_loader.INNER_DLL)
+            except (zipfile.BadZipFile, ValueError) as error:
+                raise InstallError(f"The ASI Loader download is not usable: {error}") from error
+            if not is_pe_file(dll) or not asi_loader.is_asi_loader(dll):
+                raise InstallError("The downloaded file is not the Ultimate ASI Loader")
+            install = self.store.get(game.id) or GameInstall(game.id, game.name, str(game.executable))
+            directory = game.executable.parent
+            destination = directory / dll_name
+            hooked = directory / asi_loader.hooked_name(dll_name)
+            self._claim_dll(install, destination, "asi")
+            self._claim_dll(install, hooked, "asi")
+            managed = {Path(item.path) for item in install.files}
+            # A file of the game (or another tool) under this name: keep it loading as <name>Hooked.dll.
+            chain = (destination.exists() and destination not in managed
+                     and not asi_loader.is_asi_loader(destination))
+            if chain and hooked.exists() and hooked not in managed:
+                raise InstallError(f"{dll_name} and {hooked.name} both exist already; remove one of them first")
+            self._preflight_copy(destination, install, allow_backup)
+            if chain:
+                self._record_copy(destination, hooked, "asi", install, allow_backup)
+            self._record_copy(dll, destination, "asi", install, allow_backup)
+            current = {destination, hooked} if chain or hooked in managed else {destination}
+            # Moving to another name: the old copy goes and its original comes back.
+            self._remove_stale_component_files(install, "asi", current)
+        install.asi_dll = dll_name
+        install.asi_name = f"Ultimate ASI Loader {version}" if version else "Ultimate ASI Loader"
+        install.asi_url = asi_loader.url(bits)
+        install.asi_release = release  # None: the next update check records a baseline
+        self.store.save(install)
+        return install
 
     def install_reframework(
         self, game: Game, allow_backup: bool = False, release: str | None = None,
@@ -1069,6 +1136,8 @@ class Installer:
             install.renodx_url = None
             install.renodx_release = None
             install.peak_nits = None
+        if component in (None, "asi") and "asi" not in keep:
+            install.asi_dll = install.asi_name = install.asi_url = install.asi_release = None
         if component in (None, "reframework") and "reframework" not in keep:
             install.reframework_name = install.reframework_url = install.reframework_release = None
         if component in (None, "limiter"):
@@ -1089,13 +1158,13 @@ class Installer:
 
     def remove_component(self, game_id: str, component: str) -> None:
         """Remove one component, cascading ReShade removal through its add-ons."""
-        if component not in {"reshade", "renodx", "luma", "limiter", "reframework"} and not re.fullmatch(r"shaders:[a-z0-9-]+", component):
+        if component not in {"reshade", "renodx", "luma", "limiter", "reframework", "asi"} and not re.fullmatch(r"shaders:[a-z0-9-]+", component):
             raise InstallError("Unknown managed component")
         # RenoDX requires ReShade, and ShaderDeck may have omitted Luma's bundled
         # proxy in favor of its managed ReShade proxy. Removing that shared loader
         # therefore removes the dependent add-ons as well.
-        # REFramework is a separate mod loader that doesn't need ReShade, so it stays.
+        # REFramework and the ASI Loader are separate mod loaders that don't need ReShade, so they stay.
         if component == "reshade":
-            self.uninstall(game_id, None, keep=frozenset({"reframework"}))
+            self.uninstall(game_id, None, keep=frozenset({"reframework", "asi"}))
         else:
             self.uninstall(game_id, component)

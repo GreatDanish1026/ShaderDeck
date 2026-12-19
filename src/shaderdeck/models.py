@@ -104,6 +104,11 @@ class GameInstall:
     reframework_name: str | None = None
     reframework_url: str | None = None
     reframework_release: str | None = None
+    # Ultimate ASI Loader, installed under asi_dll (e.g. "version.dll").
+    asi_dll: str | None = None
+    asi_name: str | None = None
+    asi_url: str | None = None
+    asi_release: str | None = None
     # Frame limiter add-on (limiters.py): one of ReLimiter / Display Commander per game.
     limiter_id: str | None = None
     limiter_name: str | None = None     # display name with version, e.g. "ReLimiter v4.1.16"

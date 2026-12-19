@@ -24,7 +24,7 @@ from ..safe_launch import SafeLaunchError, game_process_running, launch_uri
 from ..services import Services
 from ..shaders import PACKS_BY_ID
 from ..updates import artifact_update_state, installed_reshade_target, resolve_luma, resolve_renodx
-from .game_page import GamePage, install_limiter, install_reframework, install_reshade_channel
+from .game_page import GamePage, install_asi, install_limiter, install_reframework, install_reshade_channel
 from .library import Library
 from .mod_browser import ModBrowser
 from .state import CACHE_SECONDS, AppState, PendingUpdate
@@ -180,7 +180,18 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.busy_spinner.set_visible(self._busy_count > 0)
         if busy and text:
             self.busy_spinner.set_tooltip_text(text)
-            self.toast(text)
+            self._dismiss_busy_toast()
+            # Stays while the work runs, so the result toast isn't queued behind a stale "Installing…".
+            self._busy_toast = Adw.Toast(title=text, timeout=0, use_markup=False)
+            self.toasts.add_toast(self._busy_toast)
+        elif self._busy_count == 0:
+            self._dismiss_busy_toast()
+
+    def _dismiss_busy_toast(self) -> None:
+        toast = getattr(self, "_busy_toast", None)
+        if toast:
+            toast.dismiss()
+            self._busy_toast = None
 
     def load_artwork(self, url: str, picture: Gtk.Picture, still_wanted: Callable[[], bool] | None = None) -> None:
         def done(value: object) -> None:
@@ -445,6 +456,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                     components.append(("luma", luma.url if luma else None, luma))
                 if install.reframework_name:
                     components.append(("reframework", reframework.URL, None))
+                if install.asi_dll and install.asi_url:
+                    components.append(("asi", install.asi_url, None))
                 if install.limiter_id and game.executable:
                     try:
                         limiter = limiter_for(install.limiter_id, nvidia)
@@ -547,6 +560,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                         services.installer.install_renodx_setup(update.game, update.mod, proxy, release=update.available)
                     elif update.component == "luma" and isinstance(update.mod, LumaMod):
                         services.installer.install_luma(update.game, update.mod, release=update.available)
+                    elif update.component == "asi" and install.asi_dll:
+                        install_asi(services, state, update.game, install.asi_dll, False, release=update.available)
                     elif update.component == "reframework":
                         install_reframework(services, state, update.game, False, release=update.available)
                     elif update.component == "limiter" and install.limiter_id:
