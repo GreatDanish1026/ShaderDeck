@@ -18,7 +18,7 @@ from ..rules import GameRules, rules_executable
 from ..safe_launch import game_process_running, launch_uri
 from ..status import (
     ModMatch, callout_text, install_blocked_reason, install_warnings, is_source_fallback, match_luma_mod,
-    ComponentView, blocked_view, install_confirmation, match_renodx, needs_reframework_first, next_repair_component, quick_setup_offers_renodx,
+    ComponentView, blocked_view, conflict_text, install_confirmation, leftovers_text, match_renodx, needs_reframework_first, next_repair_component, quick_setup_offers_renodx,
 )
 from ..updates import installed_reshade_target, launch_dlls
 from ..vulkan import VULKAN_PROXY
@@ -752,23 +752,26 @@ class GamePage(Gtk.Box):
         def failed(error: BaseException) -> None:
             self.set_busy(False)
             if isinstance(error, FileConflict):
-                self._confirm_conflict(component, error.path, local_file, then)
+                self._confirm_conflict(component, error, local_file, then)
             else:
                 self.window.error(str(error))
 
         run_in_background(work, done, failed)
 
-    def _confirm_conflict(self, component: str, path: Path, local_file: Path | None,
+    def _confirm_conflict(self, component: str, error: FileConflict, local_file: Path | None,
                           then: Callable[[], None] | None) -> None:
-        confirm(
-            self.window, f"{path.name} already exists",
-            (f"ShaderDeck didn't create this file. The ASI Loader takes its name and keeps loading it as "
-             f"{asi_loader.hooked_name(path.name)}; the original comes back when you remove the loader."
-             if component.startswith("asi") and not asi_loader.is_asi_loader(path) else
-             "ShaderDeck didn't create this file. It can keep a timestamped backup and put it back when you remove the mod."),
-            "Back Up and Continue",
-            lambda: self.run_install(component, True, local_file, then),
-        )
+        conflicts = error.conflicts
+        path = conflicts[0].path
+        label = COMPONENT_NAMES.get(component.split(":")[0], "the mod")
+        if component.startswith("limiter:"):
+            label = self.limiter(component.split(":", 1)[1]).name
+        heading, body = conflict_text([(c.path.name, c.edited) for c in conflicts], label)
+        if (component.startswith("asi") and len(conflicts) == 1 and not conflicts[0].edited
+                and not asi_loader.is_asi_loader(path)):
+            body = (f"ShaderDeck didn't create this file. The ASI Loader takes its name and keeps loading it as "
+                    f"{asi_loader.hooked_name(path.name)}; the original comes back when you remove the loader.")
+        confirm(self.window, heading, body, "Back Up and Continue",
+                lambda: self.run_install(component, True, local_file, then))
 
     def after_change(self) -> None:
         """Re-read everything that an install, removal or restore may affect."""
@@ -888,12 +891,16 @@ class GamePage(Gtk.Box):
                     "Only unchanged managed files are deleted, and any files they replaced are restored.")
         else:
             body = f"Only unchanged {name} files installed by ShaderDeck are removed. Other mods stay installed."
+        if self.game:
+            body += leftovers_text([path.name for path in self.services.installer.edited_files(self.game.id, component)])
         confirm(self.window, f"Remove {name}?", body, f"Remove {name}", lambda: self.remove(component), destructive=True)
 
     def confirm_remove_all(self) -> None:
         confirm(
             self.window, "Remove all mods?",
-            "Only files installed by ShaderDeck are removed, and anything they replaced is restored.",
+            "Only files installed by ShaderDeck are removed, and anything they replaced is restored."
+            + (leftovers_text([path.name for path in self.services.installer.edited_files(self.game.id, None)])
+               if self.game else ""),
             "Remove All", lambda: self.remove(None), destructive=True,
         )
 

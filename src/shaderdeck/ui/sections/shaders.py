@@ -6,6 +6,7 @@ from gi.repository import Adw, Gtk
 
 from ... import progress
 from ...installer import FileConflict
+from ...status import conflict_text
 from ...shaders import PACKS_BY_ID, SHADER_PACKS, STANDARD_PACK, ShaderPack
 from ..widgets import Badge, button, confirm, open_uri, run_in_background
 
@@ -130,11 +131,8 @@ class ShaderPacksRow(Adw.ExpanderRow):
         def failed(error: BaseException) -> None:
             page.set_busy(False)
             if isinstance(error, FileConflict):
-                confirm(
-                    page.window, f"{error.path.name} already exists",
-                    "ShaderDeck didn't create this file. It can keep a timestamped backup and put it back when you remove the pack.",
-                    "Back Up and Continue", lambda: self.install_pack(pack_id, True),
-                )
+                heading, body = conflict_text([(c.path.name, c.edited) for c in error.conflicts], "the pack")
+                confirm(page.window, heading, body, "Back Up and Continue", lambda: self.install_pack(pack_id, True))
             else:
                 page.window.error(str(error))
 

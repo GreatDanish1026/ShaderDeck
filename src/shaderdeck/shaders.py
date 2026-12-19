@@ -245,8 +245,7 @@ class ShaderPackService:
                 with contents.open(item) as reader, source.open("wb") as writer:
                     shutil.copyfileobj(reader, writer)
                 staged.append((source, destination))
-            for _source, destination in staged:
-                self.installer._preflight_copy(destination, install, allow_backup)
+            self.installer._preflight_all([destination for _source, destination in staged], install, allow_backup)
             for source, destination in staged:
                 self.installer._record_copy(source, destination, pack.component, install, allow_backup)
                 destinations.add(destination)

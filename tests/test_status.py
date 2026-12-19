@@ -307,3 +307,23 @@ class HiddenNamesTests(unittest.TestCase):
         from shaderdeck import optiscaler
         owners = {"dxgi.dll": "reshade", "dinput8.dll": "reframework", "winmm.dll": "asi", "version.dll": "optiscaler"}
         self.assertEqual(optiscaler.hidden_names(owners, "version.dll"), [("winmm.dll", "used by the ASI Loader")])
+
+
+class ConflictTextTests(unittest.TestCase):
+    def test_single_and_many(self):
+        from shaderdeck.status import conflict_text, leftovers_text
+        heading, body = conflict_text([("dxgi.dll", False)])
+        self.assertEqual(heading, "dxgi.dll already exists")
+        self.assertEqual(body, "ShaderDeck didn't create this file. Continuing keeps a backup and puts it back "
+                               "when you remove the mod.")
+        heading, body = conflict_text([("ReShade.ini", True)], "RenoDX")
+        self.assertEqual(heading, "ReShade.ini was changed")
+        self.assertIn("It changed after ShaderDeck installed it.", body)
+        self.assertIn("remove RenoDX", body)
+        heading, body = conflict_text([("a.fx", False), ("b.fx", False), ("ReShade.ini", True)])
+        self.assertEqual(heading, "3 files would be replaced")
+        self.assertIn("ShaderDeck didn't create a.fx and b.fx. ReShade.ini changed after ShaderDeck installed it.", body)
+        self.assertIn("a backup of each", body)
+        self.assertEqual(leftovers_text([]), "")
+        self.assertIn("ReShade.ini changed after it was installed", leftovers_text(["ReShade.ini"]))
+        self.assertIn("a, b, c, d and 2 more changed", leftovers_text(list("abcdef")))

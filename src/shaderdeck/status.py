@@ -533,3 +533,42 @@ def hidden_names_note(hidden: list[tuple[str, str]]) -> str:
         listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
         parts.append(f"{listed} ({why})")
     return "Not listed: " + "; ".join(parts) if parts else ""
+
+
+# -- Conflicts and removals ------------------------------------------------------------------
+def _names(names: list[str], limit: int = 4) -> str:
+    """ "a", "a and b", "a, b, c, d and 3 more" """
+    if len(names) > limit:
+        names = names[:limit] + [f"{len(names) - limit} more"]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def conflict_text(conflicts: list[tuple[str, bool]], what: str = "the mod") -> tuple[str, str]:
+    """(heading, body) for files an install would replace. conflicts: (file name, edited since installed)."""
+    edited = [name for name, was_edited in conflicts if was_edited]
+    foreign = [name for name, was_edited in conflicts if not was_edited]
+    if len(conflicts) == 1:
+        name = conflicts[0][0]
+        heading = f"{name} was changed" if edited else f"{name} already exists"
+    else:
+        heading = f"{len(conflicts)} files would be replaced"
+    parts = []
+    if foreign:
+        verb = "this file" if len(conflicts) == 1 else _names(foreign)
+        parts.append(f"ShaderDeck didn't create {verb}.")
+    if edited:
+        subject = "It" if len(conflicts) == 1 else _names(edited)
+        parts.append(f"{subject} changed after ShaderDeck installed {'it' if len(edited) == 1 else 'them'}.")
+    backup = "a backup" if len(conflicts) == 1 else "a backup of each"
+    parts.append(f"Continuing keeps {backup} and puts {'it' if len(conflicts) == 1 else 'them'} back "
+                 f"when you remove {what}.")
+    return heading, " ".join(parts)
+
+
+def leftovers_text(names: list[str]) -> str:
+    """For a removal dialog: managed files that changed since installing stay behind."""
+    if not names:
+        return ""
+    if len(names) == 1:
+        return f" {names[0]} changed after it was installed, so it stays in the game folder."
+    return f" {_names(names)} changed after they were installed, so they stay in the game folder."

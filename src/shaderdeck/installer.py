@@ -12,6 +12,7 @@ import urllib.request
 import urllib.parse
 import zipfile
 from dataclasses import dataclass, field
+from collections.abc import Iterable
 from pathlib import Path
 from . import net
 
@@ -72,10 +73,22 @@ class InstallError(RuntimeError):
     pass
 
 
+@dataclass(frozen=True, slots=True)
+class Conflict:
+    path: Path
+    edited: bool  # True: ShaderDeck installed it and it changed since; False: ShaderDeck didn't create it
+
+
 class FileConflict(InstallError):
-    def __init__(self, path: Path):
-        super().__init__(f"{path.name} already exists and is not managed by ShaderDeck")
-        self.path = path
+    """Files an install would replace without consent: every one the install found, not just the first."""
+
+    def __init__(self, conflicts: "list[Conflict] | Path"):
+        if isinstance(conflicts, Path):
+            conflicts = [Conflict(conflicts, False)]
+        self.conflicts = list(conflicts)
+        self.path = self.conflicts[0].path
+        names = ", ".join(conflict.path.name for conflict in self.conflicts)
+        super().__init__(f"{names} would be replaced; back up first")
 
 
 def sha256(path: Path) -> str:
@@ -249,7 +262,7 @@ class Installer:
         modified = bool(existing and destination.exists() and sha256(destination) != existing.sha256)
         if destination.exists() and (not existing or force_layer_backup or modified):
             if not allow_backup:
-                raise FileConflict(destination)
+                raise FileConflict([Conflict(destination, modified)])
             backup = destination.with_name(f"{destination.name}.shaderdeck-backup-{int(time.time())}")
             shutil.copy2(destination, backup)
             if force_layer_backup and existing and existing.component != component:
@@ -266,14 +279,46 @@ class Installer:
         ))
 
     @staticmethod
-    def _preflight_copy(destination: Path, install: GameInstall, allow_backup: bool) -> None:
-        """Raise before a multi-file install changes anything that needs consent."""
-        if not destination.exists():
+    def _preflight_copy(destination: Path, install: GameInstall, allow_backup: bool,
+                        found: list[Conflict] | None = None) -> None:
+        """Raise before an install changes anything that needs consent. With `found`, collect instead."""
+        if allow_backup or not destination.exists():
             return
         existing = next((item for item in install.files if Path(item.path) == destination), None)
         modified = bool(existing and sha256(destination) != existing.sha256)
-        if (not existing or modified) and not allow_backup:
-            raise FileConflict(destination)
+        if not existing or modified:
+            if found is None:
+                raise FileConflict([Conflict(destination, modified)])
+            if all(conflict.path != destination for conflict in found):
+                found.append(Conflict(destination, modified))
+
+    @classmethod
+    def _preflight_all(cls, destinations: Iterable[Path], install: GameInstall, allow_backup: bool) -> None:
+        """One FileConflict naming every file that needs consent."""
+        found: list[Conflict] = []
+        for destination in destinations:
+            cls._preflight_copy(destination, install, allow_backup, found)
+        if found:
+            raise FileConflict(found)
+
+    def edited_files(self, game_id: str, component: str | None) -> list[Path]:
+        """Files a removal leaves behind because they changed after ShaderDeck installed them."""
+        install = self.store.get(game_id)
+        if not install:
+            return []
+        if component == "reshade":
+            removed = lambda item: item.component not in {"reframework", "asi", "optiscaler"}  # noqa: E731
+        else:
+            removed = lambda item: component is None or item.component == component  # noqa: E731
+        edited = []
+        for item in install.files:
+            path = Path(item.path)
+            try:
+                if removed(item) and path.is_file() and sha256(path) != item.sha256:
+                    edited.append(path)
+            except OSError:
+                continue
+        return edited
 
     @staticmethod
     def _ini_with_missing_values(
@@ -715,8 +760,7 @@ class Installer:
         layer_dll = target_dir / f"ReShade{architecture}.dll"
         manifest = target_dir / f"ReShade{architecture}.json"
         loader = target_dir / VULKAN_PROXY
-        for destination in (layer_dll, manifest, loader):
-            self._preflight_copy(destination, install, allow_backup)
+        self._preflight_all((layer_dll, manifest, loader), install, allow_backup)
         with tempfile.TemporaryDirectory(prefix="shaderdeck-vulkan-") as temporary:
             staged_loader = self.vulkan.extract_loader(architecture, Path(temporary) / VULKAN_PROXY)
             staged_manifest = Path(temporary) / manifest.name
@@ -862,13 +906,16 @@ class Installer:
         filename = source.name
         destination = target_dir / filename
         plan = self.renodx_ini_plan(game, mod, source)
-        self._preflight_copy(destination, install, allow_backup)
+        found: list[Conflict] = []
+        self._preflight_copy(destination, install, allow_backup, found)
         if plan.defaults or plan.forced:
-            self._preflight_copy(target_dir / "ReShade.ini", install, allow_backup)
+            self._preflight_copy(target_dir / "ReShade.ini", install, allow_backup, found)
         if plan.engine:
             engine_ini = self._ue_engine_ini(game)
             if engine_ini:
-                self._preflight_copy(engine_ini, install, allow_backup)
+                self._preflight_copy(engine_ini, install, allow_backup, found)
+        if found:
+            raise FileConflict(found)
         self._record_copy(source, destination, "renodx", install, allow_backup)
         current_paths = {destination}
         current_paths.update(self._configure_renodx_ini(game, install, plan, target_dir, allow_backup))
@@ -917,6 +964,7 @@ class Installer:
                 files = self._safe_archive_files(archive)
                 addon_format = any(relative.suffix.casefold() in {".addon", ".addon64", ".addon32"} for _, relative in files)
                 planned: list[tuple[Path, Path]] = []
+                found: list[Conflict] = []
                 for item, relative in files:
                     destination = game.executable.parent / relative
                     # Add-on Luma bundles often include ReShade as dxgi.dll. Preserve a newer
@@ -930,12 +978,15 @@ class Installer:
                     if destination.exists() and (
                         not managed or managed.component != "luma" or modified
                     ) and not allow_backup:
-                        raise FileConflict(destination)
+                        found.append(Conflict(destination, modified and managed.component == "luma"))
+                        continue
                     extracted = Path(temporary) / "extracted" / relative
                     extracted.parent.mkdir(parents=True, exist_ok=True)
                     with archive.open(item) as source, extracted.open("wb") as output:
                         shutil.copyfileobj(source, output)
                     planned.append((extracted, destination))
+                if found:
+                    raise FileConflict(found)
                 for source, destination in planned:
                     managed = next((entry for entry in install.files if Path(entry.path) == destination), None)
                     self._record_copy(
@@ -1168,12 +1219,15 @@ class Installer:
             if relative == Path(optiscaler.INI_NAME) and self._owner(install, target) == "optiscaler":
                 continue  # keep the user's settings on update; new keys default to auto anyway
             planned.append((source / relative, target))
+        found: list[Conflict] = []
         for _source, target in planned:
             if target == destination and reshade_here:
                 continue
             self._claim_dll(install, target, "optiscaler", only={"reshade", "reframework", "asi", "luma", "renodx"}
                             if target != destination else set())
-            self._preflight_copy(target, install, allow_backup)
+            self._preflight_copy(target, install, allow_backup, found)
+        if found:
+            raise FileConflict(found)
         if reshade_here:
             # ReShade moves aside and OptiScaler loads it; a backup of the game's own file stays with the name.
             item = next(entry for entry in install.files if Path(entry.path) == destination)

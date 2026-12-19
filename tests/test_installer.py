@@ -331,6 +331,22 @@ class InstallerTests(unittest.TestCase):
         installer.remove_component(game2.id, "luma")
         self.assertFalse(toml.exists())
 
+    def test_conflicts_name_every_file_and_edits(self):
+        from shaderdeck.installer import Conflict
+        exe, game, installer = self._setup()
+        installer.install_reshade(game, archive=_archive(self.root / "reshade.exe"), version="6.9.0")
+        ini = exe.parent / "ReShade.ini"
+        ini.write_text(ini.read_text() + "\n[OVERLAY]\nKeyOverlay=36\n")
+        addon = self.root / "renodx-game.addon64"
+        addon.write_bytes(b"renodx")
+        (exe.parent / addon.name).write_bytes(b"someone else's")
+        with self.assertRaises(FileConflict) as caught:
+            installer._preflight_all([exe.parent / addon.name, ini], installer.store.get(game.id), False)
+        self.assertEqual(caught.exception.conflicts,
+                         [Conflict(exe.parent / addon.name, False), Conflict(ini, True)])
+        self.assertEqual(installer.edited_files(game.id, "reshade"), [ini])
+        self.assertEqual(installer.edited_files(game.id, "renodx"), [])
+
     def test_peak_nits_range_is_validated(self):
         _exe, game, installer = self._setup()
         with self.assertRaisesRegex(InstallError, "48 and 10000"):
