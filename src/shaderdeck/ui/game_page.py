@@ -11,6 +11,7 @@ from ..api_detection import GraphicsApiDetection, detect_graphics_api
 from ..installer import FileConflict, InstallError, pe_architecture
 from ..launchers import LaunchOptionError
 from ..manifest import recommendation_for
+from ..limiters import Limiter, limiter_for, release_tag
 from ..models import Game, GameInstall, InstallHealth
 from ..rules import GameRules, rules_executable
 from ..safe_launch import game_process_running, launch_uri
@@ -22,6 +23,7 @@ from ..updates import installed_reshade_target
 from ..vulkan import VULKAN_PROXY
 from .sections.addons import LumaRow, RenoDXRow
 from .sections.launch import LaunchGroup
+from .sections.limiter import LimiterRow
 from .sections.maintenance import MaintenanceGroup
 from .sections.reshade import ReShadeRow
 from .sections.shaders import ShaderPacksRow
@@ -39,7 +41,19 @@ API_CHOICES = [
     ("OpenGL", "opengl32.dll"),
     ("Vulkan (experimental)", VULKAN_PROXY),
 ]
-COMPONENT_NAMES = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma"}
+COMPONENT_NAMES = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "Frame limiter"}
+
+
+def install_limiter(services, state, game: Game, limiter: Limiter, allow_backup: bool,
+                    release: str | None = None) -> object:
+    """Install a frame limiter (blocking), recording its release tag when GitHub reports one."""
+    try:
+        version = release_tag(limiter)
+    except OSError:
+        version = None
+    if release is None and game.executable:
+        release = state.artifact_versions.get(limiter.url(pe_architecture(game.executable)))
+    return services.installer.install_limiter(game, limiter, allow_backup, release, version=version)
 
 
 def install_reshade_channel(services, state, game: Game, proxy: str, channel: str, allow_backup: bool) -> object:
@@ -119,8 +133,9 @@ class GamePage(Gtk.Box):
         self.reshade_row = ReShadeRow(self)
         self.renodx_row = RenoDXRow(self)
         self.luma_row = LumaRow(self)
+        self.limiter_row = LimiterRow(self)
         self.shaders_row = ShaderPacksRow(self)
-        for row in (self.reshade_row, self.renodx_row, self.luma_row, self.shaders_row):
+        for row in (self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row, self.shaders_row):
             self.mods_group.add(row)
         content.append(self.mods_group)
 
@@ -343,6 +358,22 @@ class GamePage(Gtk.Box):
         for match, component in ((self.renodx, "renodx"), (self.luma, "luma")):
             if match.mod and match.mod.url:
                 self.window.ensure_artifact_version(match.mod.url, self.game.id, component)
+        limiter_url = self.limiter_url()
+        if limiter_url:
+            self.window.ensure_artifact_version(limiter_url, self.game.id, "limiter")
+
+    def limiter(self, limiter_id: str) -> Limiter:
+        return limiter_for(limiter_id, self.state.nvidia_gpu)
+
+    def limiter_url(self) -> str | None:
+        """Where the installed limiter updates from now (ReLimiter v3/v4 follows the GPU)."""
+        install, game = self.install, self.game
+        if not install or not install.limiter_id or not game or not game.executable:
+            return None
+        try:
+            return self.limiter(install.limiter_id).url(pe_architecture(game.executable))
+        except (OSError, InstallError, ValueError):
+            return None
 
     @property
     def install_blocked(self) -> bool:
@@ -459,7 +490,7 @@ class GamePage(Gtk.Box):
         install = self.install
         self.actions.lookup_action("remove-all").set_enabled(bool(install and install.files) and not self.busy and not self.safe_active)
         self._refresh_setup(install)
-        for section in (self.reshade_row, self.renodx_row, self.luma_row, self.shaders_row,
+        for section in (self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row, self.shaders_row,
                         self.launch_group, self.maintenance_group):
             section.refresh()
         self.mods_group.set_sensitive(not self.safe_active)
@@ -508,7 +539,13 @@ class GamePage(Gtk.Box):
         if component == "renodx" and is_source_fallback(mod):  # type: ignore[arg-type]
             extra = (" The Source Engine add-on needs -insecure, which disables VAC; "
                      "ShaderDeck adds it to the launch options. Stay off protected servers while it is installed.")
-        if self.selected_proxy() == VULKAN_PROXY and component in ("reshade", "renodx"):
+        limiter = self.limiter(component.split(":", 1)[1]) if component.startswith("limiter:") else None
+        if limiter:
+            current = self.install.limiter_id if self.install else None
+            if current and current != limiter.id:
+                extra += f" {limiter.name} replaces {self.limiter(current).name}: only one limiter can be installed."
+        reshade_comes_along = bool(limiter and not (self.install and self.install.reshade_version))
+        if self.selected_proxy() == VULKAN_PROXY and (component in ("reshade", "renodx") or reshade_comes_along):
             extra += (" Vulkan support is experimental: ShaderDeck installs the official Vulkan loader beside the game "
                       "and registers ReShade in the game's Wine prefix.")
         blocked = install_blocked_reason(self.rules)
@@ -516,7 +553,8 @@ class GamePage(Gtk.Box):
             message(self.window, "Can't install mods in this game", blocked)
             return
         install = self.install
-        warnings = install_warnings(self.rules, component, bool(install and install.reshade_version))
+        warnings = install_warnings(self.rules, limiter.rules_key if limiter else component,
+                                    bool(install and install.reshade_version))
         body = "ReShade add-ons, RenoDX and Luma can trigger anti-cheat. Don't use them in protected online games." + extra
         run = lambda: self.run_install(component, local_file=local_file, then=then)  # noqa: E731
         if warnings:
@@ -548,15 +586,21 @@ class GamePage(Gtk.Box):
         luma_mod = self.luma.mod
         install = self.install
         channel = self.selected_channel()
-        needs_reshade = bool(component == "renodx" and not (install and install.reshade_version))
-        if component in ("reshade", "renodx") and not self._guard_vulkan(proxy):
+        limiter = self.limiter(component.split(":", 1)[1]) if component.startswith("limiter:") else None
+        needs_reshade = bool((component == "renodx" or limiter) and not (install and install.reshade_version))
+        if (component in ("reshade", "renodx") or needs_reshade) and not self._guard_vulkan(proxy):
             return
-        label = "ReShade and RenoDX" if needs_reshade else COMPONENT_NAMES.get(component, component)
+        name = limiter.name if limiter else COMPONENT_NAMES.get(component, component)
+        label = f"ReShade and {name}" if needs_reshade else name
         self.set_busy(True, f"Installing {label}…")
 
         def work() -> object:
             if component == "reshade":
                 return self._install_reshade(game, proxy, channel, allow_backup)
+            if limiter:
+                if needs_reshade:
+                    self._install_reshade(game, proxy, channel, allow_backup)
+                return install_limiter(self.services, self.state, game, limiter, allow_backup)
             if component == "renodx":
                 if not renodx_mod:
                     raise InstallError("No RenoDX add-on is selected")
@@ -626,6 +670,10 @@ class GamePage(Gtk.Box):
                 self.renodx_row.install()
             else:
                 self.window.error("The installed RenoDX add-on is no longer in the catalog, so it can't be repaired automatically.")
+        elif component == "limiter":
+            install = self.install
+            if install and install.limiter_id:
+                self.confirm_install(f"limiter:{install.limiter_id}")
         elif component and component.startswith("shaders:"):
             self.shaders_row.install_pack(component.removeprefix("shaders:"))
 
@@ -700,6 +748,8 @@ class GamePage(Gtk.Box):
     # -- Removal ----------------------------------------------------------------
     def confirm_remove(self, component: str) -> None:
         name = COMPONENT_NAMES.get(component, component)
+        if component == "limiter" and self.install and self.install.limiter_id:
+            name = self.limiter(self.install.limiter_id).name
         if component == "reshade":
             body = ("RenoDX, Luma and shader packs depend on ReShade, so ShaderDeck removes them too. "
                     "Only unchanged managed files are deleted, and any files they replaced are restored.")

@@ -155,3 +155,42 @@ class RuleWarningTests(unittest.TestCase):
         rules = self.rules(notes={"renodx": (Note("\u26a0 Needs a mod", "https://nexus.invalid/1"), Note("Plain"))})
         self.assertEqual(rule_notes(rules, "renodx"), [("Needs a mod", "https://nexus.invalid/1", None), ("Plain", None, None)])
         self.assertEqual(rule_notes(rules, "luma"), [])
+
+
+class LimiterViewTests(unittest.TestCase):
+    def setUp(self):
+        self.game = Game(id="g", name="Game", store="Steam", install_dir=Path("/g"),
+                         executable=Path("/g/game.exe"), executables=[Path("/g/game.exe")])
+
+    def install(self, **values):
+        return GameInstall(game_id="g", game_name="Game", executable="/g/game.exe",
+                           reshade_version="6.6.2", **values)
+
+    def test_not_installed_is_optional(self):
+        from shaderdeck.status import limiter_view
+        view = limiter_view(self.game, None, None, None, None)
+        self.assertEqual((view.badge, view.action), ("Optional", None))
+
+    def test_installed_current_and_update(self):
+        from shaderdeck.status import limiter_view
+        install = self.install(limiter_id="relimiter", limiter_name="ReLimiter v4.1.16",
+                               limiter_url="https://x/relimiter.addon64", limiter_release="a")
+        self.assertEqual(limiter_view(self.game, install, None, "https://x/relimiter.addon64", "a").badge, "Installed")
+        update = limiter_view(self.game, install, None, "https://x/relimiter.addon64", "b")
+        self.assertEqual((update.badge, update.action, update.subtitle), ("New release", "Update", "ReLimiter v4.1.16"))
+        # A GPU change moves ReLimiter between v3 and v4: a different URL is an update too.
+        self.assertEqual(limiter_view(self.game, install, None, "https://y/relimiter.addon64", None).action, "Update")
+
+    def test_repair(self):
+        from shaderdeck.status import limiter_view
+        install = self.install(limiter_id="display-commander", limiter_url="u", limiter_release="r")
+        health = InstallHealth(2, (ManagedFileIssue(Path("/g/zzz.addon64"), "limiter", "missing"),))
+        self.assertEqual(limiter_view(self.game, install, health, "u", "r").action, "Repair")
+
+    def test_choice_actions(self):
+        from shaderdeck.status import limiter_choice_action
+        self.assertEqual(limiter_choice_action(None, "relimiter", True), ("Install with ReShade", True))
+        installed = self.install(limiter_id="relimiter")
+        self.assertEqual(limiter_choice_action(installed, "relimiter", True), ("Installed", False))
+        self.assertEqual(limiter_choice_action(installed, "display-commander", True), ("Switch", True))
+        self.assertEqual(limiter_choice_action(self.install(), "relimiter", False), ("Install", False))

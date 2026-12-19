@@ -30,6 +30,10 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   (`UE_RESHade_SETTINGS`, `UE_ENGINE_SETTINGS`), peak nits.
 - `vulkan.py`: Windows Vulkan support: LunarG Khronos `vulkan-1.dll` beside the exe, `ReShade64.json`,
   and an HKLM ImplicitLayers value written into the prefix's `system.reg` as text (Wine is never run).
+- `limiters.py`: ReLimiter / Display Commander definitions (release-link URLs, no API; ReLimiter v4 on
+  NVIDIA via `/sys/class/drm` vendor 0x10de, else pinned v3.3.5), `Installer.install_limiter` (component
+  `"limiter"`, one per game: installing the other replaces it), `ui/sections/limiter.py`. Page component
+  ids are `"limiter:<id>"`; RHI warning keys `relimiter`/`dc`.
 - `shaders.py`: 14 curated packs installed to `reshade-shaders/{Shaders,Textures}/<pack>/`.
 - `launchers/`: Steam (`localconfig.vdf`), Heroic (`GamesConfig/<app>.json`, key is the misspelled
   `enviromentOptions`), Lutris (`games/<configpath>.yml`). All add the DLL override plus
@@ -277,7 +281,8 @@ RHI now has about 80 shader packs and many "Extras". What each takes, and whethe
   `ReShade64.dll` when OptiScaler takes `dxgi.dll` (OptiScaler loads it), and keeps Cyberpunk's
   `version.dll`/`winmm.dll` free for CET/RED4ext.
 
-**A. ReShade add-on files (same mechanism as RenoDX; cheapest)**
+**A. ReShade add-on files (same mechanism as RenoDX; cheapest)**. ReLimiter and Display Commander: DONE
+(2026-12-19), checked end to end with real downloads into a synthetic game; not yet tried in a live game.
 - ReLimiter (RankFTW/ReLimiter, latest release): `relimiter.addon64/.addon32` + `relimiter.ini`.
   v4 is NVIDIA-only (Reflex/PCL; under Proton needs dxvk-nvapi, `PROTON_ENABLE_NVAPI=1`); non-NVIDIA
   uses the last v3. Untested under Proton.

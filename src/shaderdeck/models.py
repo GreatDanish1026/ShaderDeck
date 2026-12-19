@@ -100,6 +100,11 @@ class GameInstall:
     luma_name: str | None = None
     luma_url: str | None = None
     luma_release: str | None = None
+    # Frame limiter add-on (limiters.py): one of ReLimiter / Display Commander per game.
+    limiter_id: str | None = None
+    limiter_name: str | None = None     # display name with version, e.g. "ReLimiter v4.1.16"
+    limiter_url: str | None = None
+    limiter_release: str | None = None
     # Shader pack id -> installed repository commit.
     shader_packs: dict[str, str] = field(default_factory=dict)
     # Implicit-layer registry value added for Vulkan games (see vulkan.py).

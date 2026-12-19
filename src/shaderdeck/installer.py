@@ -16,6 +16,7 @@ from pathlib import Path
 from . import net
 
 from .ini_templates import parse_ini_template
+from .limiters import Limiter, is_pe_file
 from .rules import EMPTY as EMPTY_RULES, UE_RENODX_DEFAULTS, GameRules, RulesService, unreal_major
 from .vulkan import (
     LAYER_KEYS, VULKAN_PROXY, LayerRegistration, VulkanLoaderService, add_layer,
@@ -951,6 +952,47 @@ class Installer:
         self.store.save(install)
         return install
 
+    def limiter_target_dir(self, game: Game, install: GameInstall | None) -> Path:
+        """Add-ons load from beside ReShade."""
+        from .updates import installed_reshade_target
+
+        _proxy, target = installed_reshade_target(install) if install else ("", None)
+        if target:
+            return target
+        if not game.executable:
+            raise InstallError("Select a Windows game executable first")
+        return game.executable.parent
+
+    def install_limiter(
+        self, game: Game, limiter: Limiter, allow_backup: bool = False,
+        release: str | None = None, source: Path | None = None, version: str | None = None,
+    ) -> GameInstall:
+        """Install ReLimiter or Display Commander; replaces the other one if present."""
+        if not game.executable:
+            raise InstallError("Select a Windows game executable first")
+        install = self.store.get(game.id)
+        if not install or not install.reshade_version:
+            raise InstallError("Install ReShade with full add-on support first")
+        bits = pe_architecture(game.executable)
+        url = limiter.url(bits)
+        if source is None:
+            with tempfile.TemporaryDirectory(prefix="shaderdeck-limiter-") as temporary:
+                downloaded = self._download(url, Path(temporary) / limiter.filename(bits))
+                return self.install_limiter(game, limiter, allow_backup, release, downloaded, version)
+        if not is_pe_file(source):
+            raise InstallError(f"The downloaded {limiter.name} add-on is not a valid DLL")
+        destination = self.limiter_target_dir(game, install) / limiter.filename(bits)
+        self._preflight_copy(destination, install, allow_backup)
+        self._record_copy(source, destination, "limiter", install, allow_backup)
+        # Switching limiters: the other one's file is removed (or kept if the user modified it).
+        self._remove_stale_component_files(install, "limiter", {destination})
+        install.limiter_id = limiter.id
+        install.limiter_name = f"{limiter.name} {version}" if version else limiter.name
+        install.limiter_url = url
+        install.limiter_release = release  # None: the next update check records a baseline
+        self.store.save(install)
+        return install
+
     def uninstall(self, game_id: str, component: str | None = None) -> None:
         install = self.store.get(game_id)
         if not install:
@@ -983,6 +1025,9 @@ class Installer:
             install.renodx_url = None
             install.renodx_release = None
             install.peak_nits = None
+        if component in (None, "limiter"):
+            install.limiter_id = install.limiter_name = None
+            install.limiter_url = install.limiter_release = None
         if component in (None, "luma"):
             install.luma_name = None
             install.luma_url = None
@@ -998,7 +1043,7 @@ class Installer:
 
     def remove_component(self, game_id: str, component: str) -> None:
         """Remove one component, cascading ReShade removal through its add-ons."""
-        if component not in {"reshade", "renodx", "luma"} and not re.fullmatch(r"shaders:[a-z0-9-]+", component):
+        if component not in {"reshade", "renodx", "luma", "limiter"} and not re.fullmatch(r"shaders:[a-z0-9-]+", component):
             raise InstallError("Unknown managed component")
         # RenoDX requires ReShade, and ShaderDeck may have omitted Luma's bundled
         # proxy in favor of its managed ReShade proxy. Removing that shared loader

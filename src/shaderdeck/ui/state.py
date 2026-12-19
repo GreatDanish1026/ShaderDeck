@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
+from ..limiters import has_nvidia_gpu
 from ..manifest import GameManifest, bundled_manifest
 from ..models import Game, LumaMod, RenoDxMod
 from ..reshade_channels import NightlyBuild
@@ -23,7 +24,8 @@ class PendingUpdate:
     def label(self) -> str:
         if self.component.startswith("shaders:"):
             return "Shader pack"
-        return {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma"}.get(self.component, self.component)
+        return {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma",
+                "limiter": "Frame limiter"}.get(self.component, self.component)
 
 
 @dataclass
@@ -43,6 +45,8 @@ class AppState:
     artifact_versions: dict[str, str | None] = field(default_factory=dict)
     artifact_checked: dict[str, float] = field(default_factory=dict)
     pending_updates: list[PendingUpdate] = field(default_factory=list)
+    # ReLimiter 4 is for NVIDIA GPUs; others get the final v3 release (limiters.py).
+    nvidia_gpu: bool = field(default_factory=has_nvidia_gpu)
     update_check_running: bool = False
     _listeners: list[Callable[[str], None]] = field(default_factory=list)
 

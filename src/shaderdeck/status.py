@@ -324,3 +324,34 @@ def rule_notes(rules, component: str) -> list[tuple[str, str | None, str | None]
         if text or note.url:
             notes.append((text, note.url, note.label))
     return notes
+
+
+# -- Frame limiters ---------------------------------------------------------------------------
+LIMITER_INTRO = ("ReLimiter or Display Commander caps the frame rate as a ReShade add-on. "
+                 "Only one can be installed. Both are untested under Proton.")
+
+
+def limiter_view(
+    game: Game, install: GameInstall | None, health: InstallHealth | None,
+    current_url: str | None, latest_release: str | None,
+) -> ComponentView:
+    """The Frame limiter row's header. current_url: where the installed limiter updates from now."""
+    if install and install.limiter_id:
+        name = install.limiter_name or install.limiter_id
+        if _needs_repair(health, "limiter"):
+            return ComponentView("Repair needed", ERROR, name, "Repair", game.is_ready, removable=True)
+        if artifact_update_available(install, "limiter", current_url, latest_release):
+            return ComponentView("New release", ACCENT, name, "Update", game.is_ready, removable=True)
+        return ComponentView("Installed", SUCCESS, name, None, False, removable=True)
+    return ComponentView("Optional", NEUTRAL, LIMITER_INTRO)
+
+
+def limiter_choice_action(install: GameInstall | None, limiter_id: str, game_ready: bool) -> tuple[str, bool]:
+    """(button label, enabled) for one limiter's row inside the section."""
+    installed = install.limiter_id if install else None
+    if installed == limiter_id:
+        return "Installed", False
+    needs_reshade = not bool(install and install.reshade_version)
+    if installed:
+        return "Switch", game_ready
+    return ("Install with ReShade" if needs_reshade else "Install"), game_ready

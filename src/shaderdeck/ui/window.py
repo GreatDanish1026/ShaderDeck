@@ -15,6 +15,7 @@ from ..drop_imports import (
     GAME_EXECUTABLE, RENODX_PACKAGE, RESHADE_TEMPLATE, SHADERDECK_BACKUP, classify_dropped_file,
 )
 from ..installer import InstallError, is_newer_version, pe_architecture, remote_artifact_version
+from ..limiters import limiter_for
 from ..manifest import GameManifest
 from ..models import Game, LumaMod, RenoDxMod
 from ..reshade_channels import NightlyBuild
@@ -22,7 +23,7 @@ from ..safe_launch import SafeLaunchError, game_process_running, launch_uri
 from ..services import Services
 from ..shaders import PACKS_BY_ID
 from ..updates import artifact_update_state, installed_reshade_target, resolve_luma, resolve_renodx
-from .game_page import GamePage, install_reshade_channel
+from .game_page import GamePage, install_limiter, install_reshade_channel
 from .library import Library
 from .mod_browser import ModBrowser
 from .state import CACHE_SECONDS, AppState, PendingUpdate
@@ -386,6 +387,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         manifest, raw_mods, luma_mods = self.state.manifest, list(self.state.raw_mods), list(self.state.luma_mods)
         rules = services.rules.current
         latest_reshade, latest_nightly = self.state.latest_reshade, self.state.latest_nightly
+        nvidia = self.state.nvidia_gpu
 
         def work() -> object:
             notes: list[str] = []
@@ -433,15 +435,22 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                         updates.append(PendingUpdate(game, "reshade", latest_nightly.release))
                 elif install.reshade_version and latest_reshade and is_newer_version(latest_reshade, install.reshade_version):
                     updates.append(PendingUpdate(game, "reshade", latest_reshade))
-                components: list[tuple[str, RenoDxMod | LumaMod | None]] = []
+                components: list[tuple[str, str | None, RenoDxMod | LumaMod | None]] = []
                 if install.renodx_name:
-                    components.append(("renodx", resolve_renodx(manifest, game, mods, rules.lookup(game.name))))
+                    mod = resolve_renodx(manifest, game, mods, rules.lookup(game.name))
+                    components.append(("renodx", mod.url if mod else None, mod))
                 if install.luma_name:
-                    components.append(("luma", resolve_luma(manifest, game, luma_mods)))
+                    luma = resolve_luma(manifest, game, luma_mods)
+                    components.append(("luma", luma.url if luma else None, luma))
+                if install.limiter_id and game.executable:
+                    try:
+                        limiter = limiter_for(install.limiter_id, nvidia)
+                        components.append(("limiter", limiter.url(pe_architecture(game.executable)), None))
+                    except (OSError, InstallError, ValueError):
+                        notes.append(f"{game.name}: could not check the frame limiter")
                 baseline = False
-                for component, mod in components:
-                    url = mod.url if mod else None
-                    if not mod or not url:
+                for component, url, mod in components:
+                    if not url:
                         continue
                     if url not in releases:
                         try:
@@ -535,6 +544,9 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                         services.installer.install_renodx_setup(update.game, update.mod, proxy, release=update.available)
                     elif update.component == "luma" and isinstance(update.mod, LumaMod):
                         services.installer.install_luma(update.game, update.mod, release=update.available)
+                    elif update.component == "limiter" and install.limiter_id:
+                        limiter = limiter_for(install.limiter_id, state.nvidia_gpu)
+                        install_limiter(services, state, update.game, limiter, False, release=update.available)
                     elif update.component.startswith("shaders:"):
                         pack = PACKS_BY_ID[update.component.removeprefix("shaders:")]
                         services.shaders.install(update.game, pack, commit=update.available)
