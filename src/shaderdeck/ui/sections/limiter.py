@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from gi.repository import Adw, Gtk
 
 from ...limiters import limiter_choices
-from ...status import limiter_choice_action, limiter_view
+from ...status import LIMITER_NOTE, limiter_choice_action, limiter_view
 from ..widgets import Badge, button, open_uri, set_action_button
 
 if TYPE_CHECKING:
@@ -55,13 +55,18 @@ class LimiterChoiceRow(Adw.ActionRow):
 
 class LimiterRow(Adw.ExpanderRow):
     def __init__(self, page: "GamePage"):
-        super().__init__(use_markup=False, title="Frame limiter", subtitle_lines=3)
+        super().__init__(use_markup=False, title="Frame limiter", subtitle_lines=2)
         self.page = page
         self.badge = Badge()
         self.action = button("Update", self._act, suggested=True)
         # ExpanderRow packs suffixes from the end, so this shows badge, then button.
         self.add_suffix(self.action)
         self.add_suffix(self.badge)
+
+        self.note_row = Adw.ActionRow(use_markup=False, subtitle_lines=0)
+        self.note_row.set_subtitle(LIMITER_NOTE)
+        self.note_row.add_prefix(Gtk.Image.new_from_icon_name("dialog-information-symbolic"))
+        self.add_row(self.note_row)
 
         self.choices = [LimiterChoiceRow(page, limiter.id) for limiter in limiter_choices(True)]
         for row in self.choices:

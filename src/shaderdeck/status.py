@@ -340,8 +340,9 @@ def rule_notes(rules, component: str) -> list[tuple[str, str | None, str | None]
 
 
 # -- Frame limiters ---------------------------------------------------------------------------
-LIMITER_INTRO = ("ReLimiter or Display Commander caps the frame rate as a ReShade add-on. "
-                 "Only one can be installed. Both are untested under Proton.")
+LIMITER_INTRO = "Caps the frame rate with ReLimiter or Display Commander"
+LIMITER_NOTE = ("Pick one: installing the other replaces it. Neither has been tested under Proton yet. "
+                "MangoHud and gamescope can also cap the frame rate, without ReShade.")
 
 
 def limiter_view(
