@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+import time
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+from .installer import InstallStore, sha256
+from .models import Game, GameInstall, ManagedFile
+
+
+SCHEMA_VERSION = 1
+MAX_FILES = 256
+MAX_UNCOMPRESSED_SIZE = 1024 * 1024 * 1024
+METADATA_FIELDS = (
+    "reshade_version", "reshade_channel", "reshade_release",
+    "renodx_name", "renodx_url", "renodx_release", "peak_nits",
+    "luma_name", "luma_url", "luma_release",
+)
+
+
+class BackupError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class BackupSummary:
+    game_name: str
+    files: int
+    components: tuple[str, ...]
+
+
+def _relative_target(game: Game, target: Path) -> tuple[str, str]:
+    resolved = target.resolve()
+    roots = [("game", game.install_dir.resolve())]
+    if game.prefix:
+        roots.append(("prefix", game.prefix.resolve()))
+    for name, root in roots:
+        try:
+            relative = resolved.relative_to(root)
+        except ValueError:
+            continue
+        if relative.parts:
+            return name, relative.as_posix()
+    raise BackupError(f"{target.name} is outside the game directory and Proton/Wine prefix")
+
+
+def _safe_relative(value: object) -> Path:
+    if not isinstance(value, str):
+        raise BackupError("Backup manifest contains an invalid target path")
+    path = PurePosixPath(value)
+    if path.is_absolute() or not path.parts or any(part in {"", ".", ".."} for part in path.parts):
+        raise BackupError("Backup manifest contains an unsafe target path")
+    return Path(*path.parts)
+
+
+class BackupService:
+    def __init__(self, store: InstallStore):
+        self.store = store
+
+    def export(self, game: Game, destination: Path) -> BackupSummary:
+        install = self.store.get(game.id)
+        if not install or not install.files:
+            raise BackupError("This game does not have any ShaderDeck-managed files to export")
+        files = []
+        total = 0
+        for index, record in enumerate(install.files):
+            source = Path(record.path)
+            if not source.is_file():
+                raise BackupError(f"{source.name} is missing; verify or repair the installation first")
+            size = source.stat().st_size
+            total += size
+            if len(files) >= MAX_FILES or total > MAX_UNCOMPRESSED_SIZE:
+                raise BackupError("The managed installation is too large to export safely")
+            root, relative = _relative_target(game, source)
+            files.append({
+                "archive": f"files/{index:04d}-{source.name}",
+                "root": root,
+                "path": relative,
+                "component": record.component,
+                "sha256": sha256(source),
+                "mode": source.stat().st_mode & 0o777,
+            })
+        metadata = {field: getattr(install, field) for field in METADATA_FIELDS}
+        manifest = {
+            "schema": SCHEMA_VERSION,
+            "game_name": game.name,
+            "metadata": metadata,
+            "files": files,
+        }
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(f".{destination.name}.shaderdeck-tmp")
+        try:
+            with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("manifest.json", json.dumps(manifest, indent=2))
+                for record, item in zip(install.files, files, strict=True):
+                    archive.write(record.path, item["archive"])
+            with zipfile.ZipFile(temporary) as archive:
+                for item in files:
+                    digest = hashlib.sha256()
+                    with archive.open(item["archive"]) as payload:
+                        for chunk in iter(lambda: payload.read(1024 * 1024), b""):
+                            digest.update(chunk)
+                    if digest.hexdigest() != item["sha256"]:
+                        raise BackupError(
+                            "A managed file changed during export; close the game and try again"
+                        )
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return self._summary(manifest)
+
+    def inspect(self, source: Path) -> BackupSummary:
+        with zipfile.ZipFile(source) as archive:
+            manifest = self._manifest(archive)
+        return self._summary(manifest)
+
+    def restore(self, game: Game, source: Path) -> BackupSummary:
+        roots = {"game": game.install_dir.resolve()}
+        if game.prefix:
+            roots["prefix"] = game.prefix.resolve()
+        with zipfile.ZipFile(source) as archive, tempfile.TemporaryDirectory(
+            prefix="shaderdeck-restore-"
+        ) as temporary:
+            manifest = self._manifest(archive)
+            staged: list[tuple[dict[str, object], Path, Path]] = []
+            for index, item in enumerate(manifest["files"]):
+                root_name = item["root"]
+                if root_name not in roots:
+                    raise BackupError(f"This backup requires an unavailable {root_name} root")
+                relative = _safe_relative(item["path"])
+                destination = (roots[root_name] / relative).resolve()
+                try:
+                    destination.relative_to(roots[root_name])
+                except ValueError as error:
+                    raise BackupError("Backup target escapes its allowed root") from error
+                staged_file = Path(temporary) / f"{index:04d}"
+                with archive.open(item["archive"]) as input_file, staged_file.open("wb") as output:
+                    shutil.copyfileobj(input_file, output)
+                if sha256(staged_file) != item["sha256"]:
+                    raise BackupError(f"{Path(str(item['path'])).name} failed SHA-256 verification")
+                staged.append((item, staged_file, destination))
+
+            existing_install = self.store.get(game.id)
+            existing = {
+                Path(record.path).resolve(): record
+                for record in (existing_install.files if existing_install else [])
+            }
+            restored_paths = {destination for _item, _stage, destination in staged}
+            records = [
+                record for path, record in existing.items() if path not in restored_paths
+            ]
+            timestamp = int(time.time())
+            for item, staged_file, destination in staged:
+                current = existing.get(destination)
+                backup = Path(current.backup) if current and current.backup else None
+                previous_component = current.previous_component if current else None
+                if destination.exists() and (not current or sha256(destination) != current.sha256):
+                    backup = destination.with_name(
+                        f"{destination.name}.shaderdeck-backup-{timestamp}"
+                    )
+                    suffix = 2
+                    while backup.exists():
+                        backup = destination.with_name(
+                            f"{destination.name}.shaderdeck-backup-{timestamp}-{suffix}"
+                        )
+                        suffix += 1
+                    backup.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(destination, backup)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                pending = destination.with_name(f".{destination.name}.shaderdeck-restore-tmp")
+                try:
+                    shutil.copy2(staged_file, pending)
+                    os.replace(pending, destination)
+                finally:
+                    pending.unlink(missing_ok=True)
+                destination.chmod(int(item["mode"]))
+                records.append(ManagedFile(
+                    str(destination), str(item["component"]), str(item["sha256"]),
+                    str(backup) if backup else None, previous_component,
+                ))
+
+        install = existing_install or GameInstall(game.id, game.name, str(game.executable or ""))
+        install.game_name = game.name
+        install.executable = str(game.executable or "")
+        install.files = records
+        for field in METADATA_FIELDS:
+            setattr(install, field, manifest["metadata"].get(field))
+        install.reshade_template = None
+        install.reshade_template_backup = None
+        self.store.save(install)
+        return self._summary(manifest)
+
+    @staticmethod
+    def _manifest(archive: zipfile.ZipFile) -> dict[str, object]:
+        try:
+            info = archive.getinfo("manifest.json")
+            if info.file_size > 1024 * 1024:
+                raise BackupError("Backup manifest is too large")
+            manifest = json.loads(archive.read(info))
+        except (KeyError, json.JSONDecodeError, UnicodeDecodeError, zipfile.BadZipFile) as error:
+            raise BackupError("This is not a valid ShaderDeck backup") from error
+        if not isinstance(manifest, dict) or manifest.get("schema") != SCHEMA_VERSION:
+            raise BackupError("This backup uses an unsupported schema")
+        files = manifest.get("files")
+        metadata = manifest.get("metadata")
+        if not isinstance(files, list) or not files or len(files) > MAX_FILES or not isinstance(metadata, dict):
+            raise BackupError("Backup manifest has invalid file or metadata records")
+        total = 0
+        names = set(archive.namelist())
+        targets: set[tuple[object, object]] = set()
+        payloads: set[str] = set()
+        allowed_components = {"reshade", "renodx", "luma"}
+        for item in files:
+            if not isinstance(item, dict):
+                raise BackupError("Backup manifest has an invalid file record")
+            archive_name = item.get("archive")
+            digest = item.get("sha256")
+            mode = item.get("mode")
+            if (
+                not isinstance(archive_name, str) or archive_name not in names
+                or not archive_name.startswith("files/")
+                or item.get("root") not in {"game", "prefix"}
+                or item.get("component") not in allowed_components
+                or not isinstance(digest, str) or len(digest) != 64
+                or not all(character in "0123456789abcdef" for character in digest)
+                or not isinstance(mode, int) or not 0 <= mode <= 0o777
+            ):
+                raise BackupError("Backup manifest has an invalid file record")
+            _safe_relative(item.get("path"))
+            target = (item.get("root"), item.get("path"))
+            if target in targets or archive_name in payloads:
+                raise BackupError("Backup manifest contains duplicate file records")
+            targets.add(target)
+            payloads.add(archive_name)
+            total += archive.getinfo(archive_name).file_size
+            if total > MAX_UNCOMPRESSED_SIZE:
+                raise BackupError("Backup expands beyond the safe size limit")
+        if not isinstance(manifest.get("game_name"), str):
+            raise BackupError("Backup manifest does not identify its game")
+        for field in METADATA_FIELDS:
+            value = metadata.get(field)
+            if field == "peak_nits":
+                if value is not None and (
+                    not isinstance(value, int) or not 48 <= value <= 4000
+                ):
+                    raise BackupError("Backup manifest has invalid component metadata")
+            elif value is not None and not isinstance(value, str):
+                raise BackupError("Backup manifest has invalid component metadata")
+        if metadata.get("reshade_channel") not in {"stable", "nightly"}:
+            raise BackupError("Backup manifest has an invalid ReShade channel")
+        return manifest
+
+    @staticmethod
+    def _summary(manifest: dict[str, object]) -> BackupSummary:
+        files = manifest["files"]
+        components = tuple(sorted({str(item["component"]) for item in files}))
+        return BackupSummary(str(manifest["game_name"]), len(files), components)

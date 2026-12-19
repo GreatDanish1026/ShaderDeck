@@ -18,6 +18,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .api_detection import GraphicsApiDetection, detect_graphics_api
 from .artwork import ArtworkService
+from .backups import BackupService, BackupSummary
 from .catalog import (
     CatalogService, generic_source, generic_ue_extended, generic_unity,
     match_luma, match_mod,
@@ -27,7 +28,8 @@ from .discovery import (
     detect_engine, discover_games, executable_labels, find_windows_executables,
 )
 from .drop_imports import (
-    GAME_EXECUTABLE, RENODX_PACKAGE, RESHADE_TEMPLATE, classify_dropped_file,
+    GAME_EXECUTABLE, RENODX_PACKAGE, RESHADE_TEMPLATE, SHADERDECK_BACKUP,
+    classify_dropped_file,
 )
 from .installer import (
     FileConflict, InstallError, InstallStore, Installer, is_newer_version,
@@ -116,6 +118,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.mod_browser: Adw.Window | None = None
         self.store = InstallStore(data_dir() / "installs.json")
         self.installer = Installer(cache_dir(), self.store)
+        self.backups = BackupService(self.store)
         self.catalog = CatalogService(cache_dir())
         self.manifest_service = ManifestService(cache_dir())
         self.game_manifest = bundled_manifest()
@@ -332,6 +335,12 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         if kind == GAME_EXECUTABLE:
             self._add_custom_executable(path)
             return
+        if kind == SHADERDECK_BACKUP:
+            if not self.current or not self.current.is_ready:
+                self._error("Select a Windows game before restoring a ShaderDeck backup.")
+            else:
+                self._confirm_backup_restore(path)
+            return
         if kind == RENODX_PACKAGE:
             if self.safe_mode.active():
                 self._error("Restore the active safe-mode session before installing an add-on.")
@@ -345,7 +354,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             else:
                 self._confirm_install("renodx", path)
             return
-        self._toast("Unsupported file; use an INI, RenoDX add-on/ZIP, or Windows EXE")
+        self._toast("Unsupported file; use an INI, ShaderDeck backup, RenoDX package, or Windows EXE")
 
     def _sidebar(self) -> Gtk.Widget:
         sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -486,6 +495,29 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.verify_button.connect("clicked", lambda *_: self._verify_current())
         health_actions.append(self.verify_button)
         self.detail_box.append(health_card)
+
+        self.backup_status = Gtk.Label(label="Select a game")
+        self.backup_status.add_css_class("status-pill")
+        self.backup_status.add_css_class("status-idle")
+        backup_card, backup_actions = self._component_card(
+            "Backup & export",
+            "Creates a portable archive of ShaderDeck-managed files and component settings",
+            self.backup_status,
+        )
+        self.backup_description = Gtk.Label(
+            label="Select a game to export or restore a backup.",
+            xalign=0, wrap=True, hexpand=True,
+        )
+        self.backup_description.add_css_class("muted")
+        backup_actions.append(self.backup_description)
+        self.export_backup_button = Gtk.Button(label="Export…", sensitive=False)
+        self.export_backup_button.connect("clicked", lambda *_: self._pick_backup_destination())
+        backup_actions.append(self.export_backup_button)
+        self.restore_backup_button = Gtk.Button(label="Restore…", sensitive=False)
+        self.restore_backup_button.add_css_class("suggested-action")
+        self.restore_backup_button.connect("clicked", lambda *_: self._pick_backup_source())
+        backup_actions.append(self.restore_backup_button)
+        self.detail_box.append(backup_card)
 
         self.reshade_status = Gtk.Label(label="Not installed")
         self.reshade_status.add_css_class("status-pill")
@@ -1241,6 +1273,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                 self.remove_reshade_button, self.remove_renodx_button, self.remove_luma_button,
                 self.remove_button, self.repair_button, self.apply_peak_button,
                 self.apply_template_button, self.restore_template_button,
+                self.export_backup_button, self.restore_backup_button,
                 self.configure_launch_button, self.remove_launch_button,
                 self.update_all_button,
             ):
@@ -1708,6 +1741,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self._match_luma_current()
         self._refresh_peak_nits()
         self._refresh_templates()
+        self._refresh_backup_controls()
         self._refresh_safe_launch()
 
     def _ensure_latest_reshade(self) -> None:
@@ -1804,6 +1838,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.apply_peak_button.set_sensitive(False)
         self.apply_template_button.set_sensitive(False)
         self.restore_template_button.set_sensitive(False)
+        self.export_backup_button.set_sensitive(False)
+        self.restore_backup_button.set_sensitive(False)
 
     def _refresh_templates(self, selected: Path | None = None) -> None:
         templates = self.template_library.templates()
@@ -1892,6 +1928,130 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self._refresh_status()
         self._verify_current()
         self._toast("Restored the pre-template ReShade configuration")
+
+    def _refresh_backup_controls(self) -> None:
+        install = self.store.get(self.current.id) if self.current else None
+        managed = len(install.files) if install else 0
+        safe = bool(self.safe_mode.active())
+        ready = bool(self.current and self.current.is_ready and not safe)
+        healthy = bool(self.current_health and self.current_health.healthy)
+        self.export_backup_button.set_sensitive(bool(ready and managed and healthy))
+        self.restore_backup_button.set_sensitive(ready)
+        if not self.current:
+            self.backup_status.set_label("Select a game")
+            self.backup_description.set_label("Select a game to export or restore a backup.")
+        elif safe:
+            self.backup_status.set_label("Safe mode active")
+            self.backup_description.set_label("Restore managed mods before exporting or restoring a backup.")
+        elif managed and self.current_health and not self.current_health.healthy:
+            self.backup_status.set_label("Repair required")
+            self.backup_description.set_label("Repair the managed installation before exporting it. Existing backups can still be restored.")
+        elif managed:
+            self.backup_status.set_label(f"Ready · {managed} file{'s' if managed != 1 else ''}")
+            self.backup_description.set_label("Export the current managed installation or restore a portable ShaderDeck archive.")
+        else:
+            self.backup_status.set_label("No managed files")
+            self.backup_description.set_label("You can restore a ShaderDeck backup into this selected game.")
+
+    def _pick_backup_destination(self) -> None:
+        if not self.current:
+            return
+        safe_name = "".join(
+            character if character.isalnum() or character in " -_" else "_"
+            for character in self.current.name
+        ).strip() or "ShaderDeck"
+        picker = Gtk.FileDialog(title="Export ShaderDeck backup")
+        picker.set_initial_name(f"{safe_name}.shaderdeck.zip")
+        picker.save(self, None, self._backup_destination_picked)
+
+    def _backup_destination_picked(self, picker: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+        try:
+            selected = picker.save_finish(result).get_path()
+        except GLib.Error:
+            return
+        if not selected or not self.current:
+            return
+        destination = Path(selected)
+        if destination.suffix.casefold() != ".zip":
+            destination = destination.with_name(f"{destination.name}.shaderdeck.zip")
+        game = self.current
+        self.export_backup_button.set_sensitive(False)
+        self.restore_backup_button.set_sensitive(False)
+
+        def done(value: object) -> None:
+            if not isinstance(value, BackupSummary):
+                return
+            self._refresh_backup_controls()
+            self._toast(f"Exported {value.files} managed files")
+
+        self._background(lambda: self.backups.export(game, destination), done)
+
+    def _pick_backup_source(self) -> None:
+        picker = Gtk.FileDialog(title="Restore a ShaderDeck backup")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        backup_filter = Gtk.FileFilter(name="ShaderDeck backups")
+        backup_filter.add_pattern("*.shaderdeck.zip")
+        backup_filter.add_pattern("*.zip")
+        filters.append(backup_filter)
+        picker.set_filters(filters)
+        picker.open(self, None, self._backup_source_picked)
+
+    def _backup_source_picked(self, picker: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+        try:
+            selected = picker.open_finish(result).get_path()
+        except GLib.Error:
+            return
+        if not selected or not self.current:
+            return
+        source = Path(selected)
+        self._confirm_backup_restore(source)
+
+    def _confirm_backup_restore(self, source: Path) -> None:
+        if not self.current:
+            return
+        try:
+            summary = self.backups.inspect(source)
+        except Exception as error:
+            self._error(str(error))
+            return
+        components = ", ".join(component.title() for component in summary.components)
+        different = (
+            f" This archive was exported from {summary.game_name}; verify that it is compatible."
+            if summary.game_name != self.current.name else ""
+        )
+        dialog = Adw.AlertDialog(
+            heading=f"Restore {summary.files} managed files?",
+            body=(
+                f"Components: {components}. Existing unmanaged or modified targets will receive timestamped backups."
+                f"{different}"
+            ),
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("restore", "Restore backup")
+        dialog.set_response_appearance("restore", Adw.ResponseAppearance.SUGGESTED)
+        dialog.choose(
+            self, None,
+            lambda prompt, response: self._restore_backup_response(
+                prompt.choose_finish(response), source,
+            ),
+        )
+
+    def _restore_backup_response(self, response: str, source: Path) -> None:
+        if response != "restore" or not self.current:
+            return
+        game = self.current
+        self.export_backup_button.set_sensitive(False)
+        self.restore_backup_button.set_sensitive(False)
+
+        def done(value: object) -> None:
+            if not isinstance(value, BackupSummary):
+                return
+            self.current_health = None
+            self._refresh_status()
+            self._verify_current()
+            self._toast(f"Restored {value.files} managed files")
+
+        self._background(lambda: self.backups.restore(game, source), done)
 
     def _refresh_peak_nits(self) -> None:
         if not self.current:

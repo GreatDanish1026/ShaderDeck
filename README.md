@@ -29,6 +29,7 @@ The application is designed for Bazzite and other gaming-focused Linux distribut
 - Installs ReShade automatically when a selected RenoDX add-on requires it, including the authenticated local-file flow.
 - Reads and matches the Luma Framework catalog in a separate section, merges it with the latest release assets, and safely installs supported ZIP packages.
 - Provides a searchable combined RenoDX and Luma browser with catalog status, authors, notes, source links, and guarded installation for the currently matched game.
+- Exports portable per-game `.shaderdeck.zip` backups containing managed files and component metadata, validates every archived payload on restore, and preserves modified destination files in timestamped backups.
 - Disables installed component actions and checks ReShade versions, refreshed catalogs, and remote RenoDX/Luma artifact fingerprints for available updates when a game is selected.
 - Detects stale Luma wiki links and sends the user to the release/source page instead of offering a broken install.
 - Tracks checksums for every managed file. Existing DLLs require confirmation and are backed up before replacement.
@@ -76,6 +77,8 @@ ReShade with full add-on support and RenoDX should be treated as single-player m
 
 Install state is stored in `$XDG_DATA_HOME/shaderdeck/installs.json`, launch-option state in `launch-options.json`, and downloads are cached under `$XDG_CACHE_HOME/shaderdeck`. If a managed file was modified after installation, removal leaves it in place rather than deleting user data. Steam launch-option management is similarly conservative: external changes must be reconciled manually before ShaderDeck will update or restore the value.
 
+Portable backups contain only ShaderDeck-managed files beneath the selected game directory or its Proton/Wine prefix, plus component version metadata. Steam launch options and unrelated game files are intentionally excluded.
+
 ## Current limitations
 
 - Unlisted games with insufficient or ambiguous renderer evidence still require the user to verify the graphics API. DX10/11/12 via `dxgi.dll` remains the fallback; Windows Vulkan is detected but its separate ReShade layer setup is not automated yet.
@@ -97,6 +100,7 @@ Install state is stored in `$XDG_DATA_HOME/shaderdeck/installs.json`, launch-opt
 - `src/shaderdeck/ini_templates.py` — validated reusable ReShade INI template library
 - `src/shaderdeck/drop_imports.py` — safe drag-and-drop file classification
 - `src/shaderdeck/mod_browser.py` — combined catalog entries and searching
+- `src/shaderdeck/backups.py` — validated portable game export and restoration
 - `src/shaderdeck/safe_launch.py` — transactional mod disabling, launcher targets, and recovery
 - `src/shaderdeck/updates.py` — shared update matching and installed-target preservation
 - `src/shaderdeck/app.py` — GTK/libadwaita interface

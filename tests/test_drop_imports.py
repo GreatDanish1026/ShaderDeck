@@ -2,7 +2,8 @@ import unittest
 from pathlib import Path
 
 from shaderdeck.drop_imports import (
-    GAME_EXECUTABLE, RENODX_PACKAGE, RESHADE_TEMPLATE, classify_dropped_file,
+    GAME_EXECUTABLE, RENODX_PACKAGE, RESHADE_TEMPLATE, SHADERDECK_BACKUP,
+    classify_dropped_file,
 )
 
 
@@ -14,6 +15,7 @@ class DropImportTests(unittest.TestCase):
             "mod.ADDON32": RENODX_PACKAGE,
             "mod.addon64": RENODX_PACKAGE,
             "release.ZIP": RENODX_PACKAGE,
+            "Backup.SHADERDECK.ZIP": SHADERDECK_BACKUP,
             "Game.EXE": GAME_EXECUTABLE,
         }
         for name, kind in expected.items():
