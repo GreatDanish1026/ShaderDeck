@@ -124,6 +124,8 @@ class SafeLaunchTests(unittest.TestCase):
         heroic = Game("heroic:x", "Heroic", "Heroic", self.root, app_id="x")
         self.assertEqual(launch_uri(lutris), "lutris:rungameid/4")
         self.assertIsNone(launch_uri(heroic))
+        heroic.runner = "gog"
+        self.assertEqual(launch_uri(heroic), "heroic://launch?appName=x&runner=gog")
 
     def test_process_detection_matches_windows_path_arguments(self) -> None:
         process = self.root / "proc" / "42"

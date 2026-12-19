@@ -8,6 +8,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from threading import Event
 
+from urllib.parse import quote
+
+from .host import process_running
 from .installer import InstallStore
 from .models import Game
 
@@ -52,28 +55,14 @@ def launch_uri(game: Game) -> str | None:
         return f"steam://rungameid/{game.app_id}"
     if store == "lutris":
         return f"lutris:rungameid/{game.app_id}"
+    if store == "heroic" and game.runner:
+        return f"heroic://launch?appName={quote(game.app_id)}&runner={quote(game.runner)}"
     return None
 
 
 def game_process_running(executable: Path, proc_root: Path = Path("/proc")) -> bool:
     """Find a Wine/Proton process by the selected Windows executable name."""
-    wanted = executable.name.casefold()
-    try:
-        processes = proc_root.iterdir()
-    except OSError:
-        return False
-    for process in processes:
-        if not process.name.isdigit():
-            continue
-        try:
-            arguments = (process / "cmdline").read_bytes().split(b"\0")
-        except OSError:
-            continue
-        for argument in arguments:
-            name = argument.decode(errors="ignore").replace("\\", "/").rsplit("/", 1)[-1]
-            if name.casefold() == wanted:
-                return True
-    return False
+    return process_running((executable.name,), proc_root, any_argument=True)
 
 
 class SafeModeManager:

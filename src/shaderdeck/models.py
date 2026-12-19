@@ -18,6 +18,10 @@ class Game:
     cover_url: str | None = None
     engine: str | None = None
     native_linux: bool = False
+    # The launcher's own per-game settings file (Heroic JSON or Lutris YAML).
+    config_path: Path | None = None
+    # Heroic's store backend (legendary, gog or nile), used for launch URIs.
+    runner: str | None = None
 
     @property
     def is_ready(self) -> bool:

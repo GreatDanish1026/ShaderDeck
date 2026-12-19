@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+from .launchers.lutris import lutris_config_path
 from .models import Game
 
 
@@ -312,26 +313,44 @@ def _read_json(path: Path) -> object | None:
         return None
 
 
+_HEROIC_STORES = (
+    ("legendaryConfig/legendary/installed.json", "legendary"),
+    ("gog_store/installed.json", "gog"),
+    ("nileConfig/nile/installed.json", "nile"),
+)
+
+
+def _heroic_sources(home: Path) -> list[tuple[Path, Path | None, str]]:
+    """Return (installed.json, Heroic config root, runner) for every layout."""
+    sources: list[tuple[Path, Path | None, str]] = []
+    for root in (home / ".config/heroic", home / ".var/app/com.heroicgameslauncher.hgl/config/heroic"):
+        for relative, runner in _HEROIC_STORES:
+            sources.append((root / relative, root, runner))
+    # Standalone legendary installs share Epic's format but not Heroic settings.
+    sources.append((home / ".config/legendary/installed.json", None, "legendary"))
+    return sources
+
+
 def discover_heroic(candidates: Iterable[Path] | None = None) -> list[Game]:
     home = Path.home()
-    candidates = list(candidates or [
-        home / ".config/heroic/legendaryConfig/legendary/installed.json",
-        home / ".var/app/com.heroicgameslauncher.hgl/config/heroic/legendaryConfig/legendary/installed.json",
-        home / ".config/legendary/installed.json",
-        home / ".config/heroic/gog_store/installed.json",
-        home / ".var/app/com.heroicgameslauncher.hgl/config/heroic/gog_store/installed.json",
-        home / ".config/heroic/nileConfig/nile/installed.json",
-        home / ".var/app/com.heroicgameslauncher.hgl/config/heroic/nileConfig/nile/installed.json",
-    ])
+    if candidates is None:
+        sources = _heroic_sources(home)
+    else:
+        sources = []
+        for candidate in candidates:
+            runner = next((name for relative, name in _HEROIC_STORES if str(candidate).endswith(relative)), "legendary")
+            root = next(
+                (Path(str(candidate)[: -len(relative)]) for relative, _name in _HEROIC_STORES
+                 if str(candidate).endswith(relative)),
+                None,
+            )
+            sources.append((candidate, root, runner))
     pending: dict[str, tuple[str, str, Path, dict[str, object]]] = {}
     artwork: dict[str, str] = {}
     artwork_files = [
-        home / ".config/heroic/store_cache/legendary_library.json",
-        home / ".config/heroic/store_cache/gog_library.json",
-        home / ".config/heroic/store_cache/nile_library.json",
-        home / ".var/app/com.heroicgameslauncher.hgl/config/heroic/store_cache/legendary_library.json",
-        home / ".var/app/com.heroicgameslauncher.hgl/config/heroic/store_cache/gog_library.json",
-        home / ".var/app/com.heroicgameslauncher.hgl/config/heroic/store_cache/nile_library.json",
+        root / "store_cache" / name
+        for root in (home / ".config/heroic", home / ".var/app/com.heroicgameslauncher.hgl/config/heroic")
+        for name in ("legendary_library.json", "gog_library.json", "nile_library.json")
     ]
 
     def collect_art(value: object) -> None:
@@ -361,7 +380,7 @@ def discover_heroic(candidates: Iterable[Path] | None = None) -> list[Game]:
             for index, child in enumerate(value):
                 yield from installed_entries(child, str(index))
 
-    for candidate in candidates:
+    for candidate, config_root, runner in sources:
         data = _read_json(candidate)
         if data is None:
             continue
@@ -372,35 +391,66 @@ def discover_heroic(candidates: Iterable[Path] | None = None) -> list[Game]:
                 continue
             app_id = str(
                 entry.get("app_name") or entry.get("appName") or entry.get("id")
-                or entry.get("product_id") or fallback_id or install_dir.name
+                or entry.get("product_id") or entry.get("appName") or fallback_id or install_dir.name
             )
             name = str(entry.get("title") or entry.get("name") or app_id)
+            config_path = config_root / "GamesConfig" / f"{app_id}.json" if config_root else None
+            prefix = None
+            settings = _read_json(config_path) if config_path else None
+            if isinstance(settings, dict) and isinstance(settings.get(app_id), dict):
+                raw_prefix = settings[app_id].get("winePrefix")
+                if raw_prefix and Path(str(raw_prefix)).expanduser().is_dir():
+                    prefix = Path(str(raw_prefix)).expanduser()
             pending[f"heroic:{app_id}"] = (
                 f"heroic:{app_id}", name, install_dir,
-                {"app_id": str(app_id), "cover_url": artwork.get(app_id)},
+                {
+                    "app_id": str(app_id), "cover_url": artwork.get(app_id),
+                    "config_path": config_path, "runner": runner, "prefix": prefix,
+                },
             )
     return _build_games(list(pending.values()), "Heroic")
 
 
+def _lutris_prefix(config_path: Path) -> Path | None:
+    try:
+        import yaml
+
+        document = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    except Exception:
+        return None
+    raw = (document.get("game") or {}).get("prefix") if isinstance(document, dict) else None
+    prefix = Path(os.path.expandvars(str(raw))).expanduser() if raw else None
+    return prefix if prefix and prefix.is_dir() else None
+
+
 def discover_lutris(database: Path | None = None) -> list[Game]:
-    database = database or Path.home() / ".local/share/lutris/pga.db"
+    if database is None:
+        games: dict[str, Game] = {}
+        for root in (Path.home() / ".local/share/lutris", Path.home() / ".var/app/net.lutris.Lutris/data/lutris"):
+            if (root / "pga.db").exists():
+                for game in discover_lutris(root / "pga.db"):
+                    games.setdefault(game.id, game)
+        return list(games.values())
     if not database.exists():
         return []
     games: list[Game] = []
     try:
         connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
         columns = {row[1] for row in connection.execute("PRAGMA table_info(games)")}
-        wanted = [column for column in ("id", "name", "directory", "exe", "executable", "slug", "service") if column in columns]
+        wanted = [column for column in ("id", "name", "directory", "exe", "executable", "slug", "service", "configpath", "installed") if column in columns]
         if not {"id", "name", "directory"}.issubset(wanted):
             return []
         for row in connection.execute(f"SELECT {', '.join(wanted)} FROM games"):
             entry = dict(zip(wanted, row))
+            if "installed" in entry and not entry["installed"]:
+                continue
             install_dir = Path(os.path.expandvars(str(entry["directory"] or ""))).expanduser()
             if not install_dir.is_dir():
                 continue
             game = _game(
                 f"lutris:{entry['id']}", str(entry["name"]), "Lutris", install_dir,
                 app_id=str(entry["id"]),
+                config_path=lutris_config_path(database.parent, entry.get("configpath")),
             )
             raw_exe = entry.get("exe")
             raw_exe = raw_exe or entry.get("executable")
@@ -422,6 +472,8 @@ def discover_lutris(database: Path | None = None) -> list[Game]:
                 ]
                 game.executables = candidates
                 game.executable = candidates[0] if candidates else None
+            if game.config_path and game.config_path.is_file():
+                game.prefix = _lutris_prefix(game.config_path)
             slug = str(entry.get("slug") or "")
             service = str(entry.get("service") or "")
             cover_candidates = [

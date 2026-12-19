@@ -36,7 +36,7 @@ from .installer import (
     pe_architecture, remote_artifact_version,
 )
 from .ini_templates import TemplateLibrary
-from .launch_options import SteamLaunchOptionManager
+from .launchers.steam import SteamLaunchOptionManager
 from .manifest import (
     GameManifest, ManifestService, bundled_manifest, match_manifest_luma,
     match_manifest_renodx, recommendation_for,
