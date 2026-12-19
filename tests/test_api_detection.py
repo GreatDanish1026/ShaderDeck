@@ -63,11 +63,11 @@ class ApiDetectionTests(unittest.TestCase):
         self.assertEqual(result.proxy, "opengl32.dll")
         self.assertIn("UnityPlayer.dll", result.evidence)
 
-    def test_reports_vulkan_without_an_unsafe_proxy_guess(self):
+    def test_reports_vulkan_with_the_layer_loader_target(self):
         result = detect_graphics_api(self._file("game.exe", b"vulkan-1.dll vkCreateInstance"))
         self.assertIsNotNone(result)
         self.assertEqual(result.api, "Vulkan")
-        self.assertIsNone(result.proxy)
+        self.assertEqual(result.proxy, "vulkan-1.dll")
 
     def test_ambiguous_multi_renderer_binary_is_not_guessed(self):
         executable = self._file(

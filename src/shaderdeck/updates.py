@@ -8,7 +8,7 @@ from .manifest import GameManifest, match_manifest_luma, match_manifest_renodx
 from .models import Game, GameInstall, LumaMod, RenoDxMod
 
 
-PROXY_FILENAMES = {"dxgi.dll", "d3d11.dll", "d3d10.dll", "d3d9.dll", "opengl32.dll"}
+PROXY_FILENAMES = {"dxgi.dll", "d3d11.dll", "d3d10.dll", "d3d9.dll", "opengl32.dll", "vulkan-1.dll"}
 
 
 def installed_proxy(install: GameInstall) -> str:

@@ -29,11 +29,11 @@ _SIGNALS = {
     b"vkcreateinstance": ("vulkan", "Vulkan", 10),
 }
 
-_PROXIES = {"dxgi": "dxgi.dll", "d3d9": "d3d9.dll", "opengl": "opengl32.dll"}
+_PROXIES = {"dxgi": "dxgi.dll", "d3d9": "d3d9.dll", "opengl": "opengl32.dll", "vulkan": "vulkan-1.dll"}
 _COMPANION_NAMES = ("unityplayer", "gameassembly", "engine", "render", "graphics", "game")
 _INJECTABLE_DLLS = {
     "dxgi.dll", "d3d9.dll", "d3d10.dll", "d3d11.dll", "opengl32.dll",
-    "reshade32.dll", "reshade64.dll",
+    "reshade32.dll", "reshade64.dll", "vulkan-1.dll",
 }
 
 

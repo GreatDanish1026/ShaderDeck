@@ -102,6 +102,8 @@ class GameInstall:
     luma_release: str | None = None
     # Shader pack id -> installed repository commit.
     shader_packs: dict[str, str] = field(default_factory=dict)
+    # Implicit-layer registry value added for Vulkan games (see vulkan.py).
+    vulkan_layer: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

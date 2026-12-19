@@ -14,6 +14,10 @@ import zipfile
 from pathlib import Path
 
 from .ini_templates import parse_ini_template
+from .vulkan import (
+    LAYER_KEYS, VULKAN_PROXY, LayerRegistration, VulkanLoaderService, add_layer,
+    layer_manifest, prefix_for, remove_layer, windows_path,
+)
 from .models import (
     Game, GameInstall, InstallHealth, LumaMod, ManagedFile,
     ManagedFileIssue, RenoDxMod,
@@ -22,7 +26,7 @@ from .models import (
 
 RESHade_TAGS_API = "https://api.github.com/repos/crosire/reshade/tags?per_page=20"
 RESHade_DOWNLOAD = "https://reshade.me/downloads/ReShade_Setup_{version}_Addon.exe"
-PROXY_NAMES = {"dxgi.dll", "d3d11.dll", "d3d10.dll", "d3d9.dll", "opengl32.dll"}
+PROXY_NAMES = {"dxgi.dll", "d3d11.dll", "d3d10.dll", "d3d9.dll", "opengl32.dll", VULKAN_PROXY}
 UE_EXTENDED_FILENAME = "renodx-ue-extended.addon64"
 UE_RESHade_SETTINGS = {
     "Set_Path": "0",
@@ -147,6 +151,7 @@ class Installer:
     def __init__(self, cache_dir: Path, store: InstallStore):
         self.cache_dir = cache_dir
         self.store = store
+        self.vulkan = VulkanLoaderService(cache_dir)
 
     @staticmethod
     def _request(url: str) -> urllib.request.Request:
@@ -536,8 +541,13 @@ class Installer:
         install = self.store.get(game.id) or GameInstall(
             game_id=game.id, game_name=game.name, executable=str(game.executable)
         )
-        proxy_path = target_dir / proxy_name
-        self._record_copy(source, proxy_path, "reshade", install, allow_backup)
+        if proxy_name == VULKAN_PROXY:
+            current_paths = self._install_vulkan_layer(game, source, install, allow_backup, target_dir)
+        else:
+            proxy_path = target_dir / proxy_name
+            self._record_copy(source, proxy_path, "reshade", install, allow_backup)
+            current_paths = {proxy_path}
+            self._remove_vulkan_layer(install)
         ini = target_dir / "ReShade.ini"
         if not ini.exists():
             ini.write_text(
@@ -547,7 +557,6 @@ class Installer:
             install.files.append(ManagedFile(str(ini), "reshade", sha256(ini)))
         (target_dir / "reshade-shaders" / "Shaders").mkdir(parents=True, exist_ok=True)
         (target_dir / "reshade-shaders" / "Textures").mkdir(parents=True, exist_ok=True)
-        current_paths = {proxy_path}
         current_paths.update(
             Path(item.path) for item in install.files
             if item.component == "reshade" and Path(item.path).name.casefold() == "reshade.ini"
@@ -558,6 +567,45 @@ class Installer:
         install.reshade_release = release
         self.store.save(install)
         return install
+
+    def _install_vulkan_layer(
+        self, game: Game, source: Path, install: GameInstall, allow_backup: bool, target_dir: Path,
+    ) -> set[Path]:
+        """Install ReShade as a Vulkan layer loaded by the native Khronos loader."""
+        prefix = prefix_for(game)
+        if not prefix:
+            raise InstallError(
+                "ReShade for Vulkan needs the game's Wine prefix. Launch the game once so its prefix exists, then try again."
+            )
+        architecture = pe_architecture(game.executable)  # type: ignore[arg-type]
+        layer_dll = target_dir / f"ReShade{architecture}.dll"
+        manifest = target_dir / f"ReShade{architecture}.json"
+        loader = target_dir / VULKAN_PROXY
+        for destination in (layer_dll, manifest, loader):
+            self._preflight_copy(destination, install, allow_backup)
+        with tempfile.TemporaryDirectory(prefix="shaderdeck-vulkan-") as temporary:
+            staged_loader = self.vulkan.extract_loader(architecture, Path(temporary) / VULKAN_PROXY)
+            staged_manifest = Path(temporary) / manifest.name
+            staged_manifest.write_text(layer_manifest(architecture), encoding="utf-8")
+            self._record_copy(staged_loader, loader, "reshade", install, allow_backup)
+            self._record_copy(staged_manifest, manifest, "reshade", install, allow_backup)
+        self._record_copy(source, layer_dll, "reshade", install, allow_backup)
+        registration = add_layer(prefix / "system.reg", LAYER_KEYS[architecture], windows_path(manifest))
+        previous = LayerRegistration.from_dict(install.vulkan_layer) if install.vulkan_layer else None
+        same = bool(previous and (previous.registry, previous.key, previous.value)
+                    == (registration.registry, registration.key, registration.value))
+        if previous and not same:
+            remove_layer(previous)
+        if not same:
+            # Keep the original record when re-installing so created_key survives.
+            install.vulkan_layer = registration.to_dict()
+        return {layer_dll, manifest, loader}
+
+    @staticmethod
+    def _remove_vulkan_layer(install: GameInstall) -> None:
+        if install.vulkan_layer:
+            remove_layer(LayerRegistration.from_dict(install.vulkan_layer))
+            install.vulkan_layer = None
 
     def install_renodx(
         self, game: Game, mod: RenoDxMod, allow_backup: bool = False,
@@ -863,6 +911,7 @@ class Installer:
         install.files = kept
         if component in (None, "reshade"):
             install.reshade_version = None
+            self._remove_vulkan_layer(install)
         if component in (None, "renodx"):
             install.renodx_name = None
             install.renodx_url = None
