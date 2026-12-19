@@ -100,6 +100,8 @@ class GameInstall:
     luma_name: str | None = None
     luma_url: str | None = None
     luma_release: str | None = None
+    # Shader pack id -> installed repository commit.
+    shader_packs: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

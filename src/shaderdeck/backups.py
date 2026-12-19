@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -87,6 +88,7 @@ class BackupService:
                 "mode": source.stat().st_mode & 0o777,
             })
         metadata = {field: getattr(install, field) for field in METADATA_FIELDS}
+        metadata["shader_packs"] = dict(install.shader_packs)
         manifest = {
             "schema": SCHEMA_VERSION,
             "game_name": game.name,
@@ -191,6 +193,7 @@ class BackupService:
         install.files = records
         for field in METADATA_FIELDS:
             setattr(install, field, manifest["metadata"].get(field))
+        install.shader_packs = dict(manifest["metadata"].get("shader_packs") or {})
         install.reshade_template = None
         install.reshade_template_backup = None
         self.store.save(install)
@@ -226,7 +229,10 @@ class BackupService:
                 not isinstance(archive_name, str) or archive_name not in names
                 or not archive_name.startswith("files/")
                 or item.get("root") not in {"game", "prefix"}
-                or item.get("component") not in allowed_components
+                or not (
+                    item.get("component") in allowed_components
+                    or bool(re.fullmatch(r"shaders:[a-z0-9-]+", str(item.get("component"))))
+                )
                 or not isinstance(digest, str) or len(digest) != 64
                 or not all(character in "0123456789abcdef" for character in digest)
                 or not isinstance(mode, int) or not 0 <= mode <= 0o777
@@ -252,6 +258,13 @@ class BackupService:
                     raise BackupError("Backup manifest has invalid component metadata")
             elif value is not None and not isinstance(value, str):
                 raise BackupError("Backup manifest has invalid component metadata")
+        packs = metadata.get("shader_packs", {})
+        if not isinstance(packs, dict) or not all(
+            isinstance(key, str) and re.fullmatch(r"[a-z0-9-]+", key)
+            and isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value)
+            for key, value in packs.items()
+        ):
+            raise BackupError("Backup manifest has invalid shader pack metadata")
         if metadata.get("reshade_channel") not in {"stable", "nightly"}:
             raise BackupError("Backup manifest has an invalid ReShade channel")
         return manifest

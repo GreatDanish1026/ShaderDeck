@@ -872,6 +872,10 @@ class Installer:
             install.luma_name = None
             install.luma_url = None
             install.luma_release = None
+        if component is None:
+            install.shader_packs = {}
+        elif component.startswith("shaders:"):
+            install.shader_packs.pop(component.removeprefix("shaders:"), None)
         if install.files:
             self.store.save(install)
         else:
@@ -879,7 +883,7 @@ class Installer:
 
     def remove_component(self, game_id: str, component: str) -> None:
         """Remove one component, cascading ReShade removal through its add-ons."""
-        if component not in {"reshade", "renodx", "luma"}:
+        if component not in {"reshade", "renodx", "luma"} and not re.fullmatch(r"shaders:[a-z0-9-]+", component):
             raise InstallError("Unknown managed component")
         # RenoDX requires ReShade, and ShaderDeck may have omitted Luma's bundled
         # proxy in favor of its managed ReShade proxy. Removing that shared loader
