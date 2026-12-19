@@ -17,7 +17,7 @@ from . import net
 
 from .ini_templates import parse_ini_template
 from .limiters import Limiter, is_pe_file
-from . import asi_loader, optiscaler, progress, reframework
+from . import asi_loader, hdr, optiscaler, progress, reframework
 from .rules import EMPTY as EMPTY_RULES, UE_RENODX_DEFAULTS, GameRules, RulesService, unreal_major
 from .vulkan import (
     LAYER_KEYS, VULKAN_PROXY, LayerRegistration, VulkanLoaderService, add_layer,
@@ -174,6 +174,8 @@ class Installer:
         self.store = store
         self.vulkan = VulkanLoaderService(cache_dir)
         self.rules = rules
+        # Preferences › HDR: written into RenoDX and Luma when a game has no peak brightness of its own.
+        self.default_peak_nits: int | None = None
 
     def game_rules(self, game: Game) -> GameRules:
         return self.rules.current.lookup(game.name) if self.rules else EMPTY_RULES
@@ -233,7 +235,7 @@ class Installer:
             # INI files are live configuration rather than immutable payloads.
             # ShaderDeck, ReShade, and games may all update them legitimately;
             # their presence/readability is what matters for installation health.
-            if current != item.sha256 and path.suffix.casefold() != ".ini":
+            if current != item.sha256 and path.suffix.casefold() not in {".ini", ".toml"}:
                 issues.append(ManagedFileIssue(path, item.component, "modified"))
         return InstallHealth(len(install.files), tuple(issues))
 
@@ -515,42 +517,94 @@ class Installer:
                 targets.add(engine_ini)
         return targets
 
+    def peak_nits_for(self, install: GameInstall) -> int | None:
+        return install.peak_nits if install.peak_nits is not None else self.default_peak_nits
+
     def _configure_peak_nits(self, install: GameInstall, peak_nits: int) -> Path:
-        if not 48 <= peak_nits <= 4000:
-            raise InstallError("Peak brightness must be between 48 and 4000 nits")
-        records = [
-            item for item in install.files
-            if Path(item.path).name.casefold() == "reshade.ini"
-        ]
-        if not records:
-            raise InstallError("The managed ReShade.ini file could not be found")
-        record = records[0]
+        """RenoDX: the peak in ReShade.ini's [renodx-preset1..3], in the spelling the add-on reads."""
+        if not hdr.MIN_NITS <= peak_nits <= hdr.MAX_NITS:
+            raise InstallError(f"Peak brightness must be between {hdr.MIN_NITS} and {hdr.MAX_NITS} nits")
+        record = self._reshade_ini_record(install)
         destination = Path(record.path)
         if not destination.is_file():
             raise InstallError("ReShade.ini is missing; repair ReShade first")
-        sections = {
-            f"renodx-preset{index}": {"ToneMapPeakNits": str(peak_nits)}
-            for index in range(1, 4)
-        }
+        addons = [
+            Path(item.path) for item in install.files
+            if item.component == "renodx" and Path(item.path).suffix.casefold() in {".addon64", ".addon32"}
+        ]
+        content = hdr.set_preset_nits(
+            destination.read_text(errors="replace"), peak_nits, hdr.addon_spellings(addons),
+        )
         with tempfile.TemporaryDirectory(prefix="shaderdeck-peak-") as temporary:
             source = Path(temporary) / "ReShade.ini"
-            source.write_text(self._ini_with_values(
-                destination.read_text(errors="replace"), sections,
-            ))
+            source.write_text(content)
             self._record_copy(
                 source, destination, "renodx", install, True,
                 force_layer_backup=record.component != "renodx",
             )
         return destination
 
+    def _configure_luma_peak(self, install: GameInstall, peak_nits: int) -> None:
+        """Luma: ScenePeakWhite in ReShade.ini's [Luma] (add-on builds) or in Luma.toml (standalone)."""
+        files = [item for item in install.files if item.component == "luma"]
+        if not files:
+            return
+        if any(Path(item.path).suffix.casefold() in {".addon", ".addon64", ".addon32"} for item in files):
+            record = self._reshade_ini_record(install)
+            path = Path(record.path)
+            if not path.is_file():
+                raise InstallError("ReShade.ini is missing; repair ReShade first")
+            path.write_text(hdr.set_section_value(
+                path.read_text(errors="replace"), hdr.LUMA_SECTION, hdr.LUMA_KEY, str(peak_nits),
+            ))
+            record.sha256 = sha256(path)
+            return
+        folder = min((Path(item.path).parent for item in files), key=lambda folder: len(folder.parts))
+        path = folder / "Luma" / "Luma.toml"
+        if not path.is_file():
+            path = folder / "Luma.toml"
+        created = not path.exists()
+        path.write_text(hdr.set_section_value(
+            "" if created else path.read_text(errors="replace"),
+            hdr.LUMA_SECTION, hdr.LUMA_KEY, str(peak_nits), " = ",
+        ))
+        managed = next((item for item in install.files if Path(item.path) == path), None)
+        if managed:
+            managed.sha256 = sha256(path)
+        elif created:
+            # Removing Luma takes it away again; Luma itself adds the rest of its settings later.
+            install.files.append(ManagedFile(str(path), "luma", sha256(path), None))
+
     def set_peak_nits(self, game_id: str, peak_nits: int) -> GameInstall:
         install = self.store.get(game_id)
-        if not install or not install.renodx_name:
-            raise InstallError("Install RenoDX before setting peak brightness")
-        self._configure_peak_nits(install, peak_nits)
+        if not install or not (install.renodx_name or install.luma_name):
+            raise InstallError("Install RenoDX or Luma before setting peak brightness")
+        self._write_peak_nits(install, peak_nits)
         install.peak_nits = peak_nits
         self.store.save(install)
         return install
+
+    def _write_peak_nits(self, install: GameInstall, peak_nits: int) -> None:
+        if install.renodx_name:
+            self._configure_peak_nits(install, peak_nits)
+        if install.luma_name:
+            self._configure_luma_peak(install, peak_nits)
+
+    def peak_nits_games(self) -> list[GameInstall]:
+        return [install for install in self.store.all().values() if install.renodx_name or install.luma_name]
+
+    def apply_peak_nits_everywhere(self, peak_nits: int) -> tuple[int, list[str]]:
+        """Preferences › Apply to Installed Games: every game with RenoDX or Luma. (count, failures)."""
+        count, failures = 0, []
+        for install in self.peak_nits_games():
+            try:
+                self._write_peak_nits(install, peak_nits)
+                install.peak_nits = peak_nits
+                self.store.save(install)
+                count += 1
+            except (InstallError, OSError) as error:
+                failures.append(f"{install.game_name or install.game_id}: {error}")
+        return count, failures
 
     @staticmethod
     def _remove_stale_component_files(
@@ -818,8 +872,8 @@ class Installer:
         self._record_copy(source, destination, "renodx", install, allow_backup)
         current_paths = {destination}
         current_paths.update(self._configure_renodx_ini(game, install, plan, target_dir, allow_backup))
-        if install.peak_nits is not None:
-            current_paths.add(self._configure_peak_nits(install, install.peak_nits))
+        if (peak := self.peak_nits_for(install)) is not None:
+            current_paths.add(self._configure_peak_nits(install, peak))
         self._remove_stale_component_files(install, "renodx", current_paths)
         install.renodx_name = mod.name
         install.renodx_url = mod.url or mod.source_url
@@ -888,8 +942,13 @@ class Installer:
                         source, destination, "luma", install, allow_backup,
                         force_layer_backup=bool(managed and managed.component != "luma"),
                     )
-        self._remove_stale_component_files(install, "luma", {destination for _, destination in planned})
+        self._remove_stale_component_files(install, "luma", {destination for _, destination in planned} | {
+            Path(item.path) for item in install.files
+            if item.component == "luma" and Path(item.path).name.casefold() == "luma.toml"
+        })
         install.luma_name = mod.name
+        if (peak := self.peak_nits_for(install)) is not None:
+            self._configure_luma_peak(install, peak)
         install.luma_url = mod.url
         install.luma_release = release
         self.store.save(install)
@@ -1305,7 +1364,6 @@ class Installer:
             install.renodx_name = None
             install.renodx_url = None
             install.renodx_release = None
-            install.peak_nits = None
         if component in (None, "asi") and "asi" not in keep:
             install.asi_dll = install.asi_name = install.asi_url = install.asi_release = None
         if component in (None, "reframework") and "reframework" not in keep:
@@ -1317,6 +1375,8 @@ class Installer:
             install.luma_name = None
             install.luma_url = None
             install.luma_release = None
+        if not install.renodx_name and not install.luma_name:
+            install.peak_nits = None
         if component is None:
             install.shader_packs = {}
         elif component.startswith("shaders:"):

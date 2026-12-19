@@ -16,7 +16,7 @@ from ..drop_imports import (
 )
 from ..installer import InstallError, is_newer_version, pe_architecture, remote_artifact_version
 from ..limiters import limiter_for
-from .. import progress, reframework
+from .. import hdr, progress, reframework
 from ..manifest import GameManifest
 from ..models import Game, LumaMod, RenoDxMod
 from ..reshade_channels import NightlyBuild
@@ -196,6 +196,12 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             self.toasts.add_toast(self._busy_toast)
         elif self._busy_count == 0:
             self._dismiss_busy_toast()
+
+    def display_peak(self) -> tuple[int, str] | None:
+        """The display's peak brightness and where it came from (KDE or EDID), read once a session."""
+        if not hasattr(self, "_display_peak"):
+            self._display_peak = hdr.display_peak_nits()
+        return self._display_peak
 
     def progress_reporter(self, prefix: str = "") -> Callable[[str], None]:
         """For progress.reporting() on a worker thread: shows each step in the busy toast."""

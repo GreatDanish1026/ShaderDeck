@@ -165,19 +165,30 @@ def luma_view(
     return ComponentView("Available", ACCENT, subtitle, "Install", can_install)
 
 
+HDR_VARIABLES = "PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1"
+
+
+def dll_list(proxy: str) -> str:
+    """ "dxgi.dll", "dxgi.dll and dinput8.dll", "dxgi.dll, winmm.dll and dinput8.dll"."""
+    names = [f"{stem}.dll" for stem in override_stems(proxy)]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 def launch_view(
     game: Game, status: LaunchStatus, launcher: str,
     desired_proxy: str, desired_arguments: tuple[str, ...], hdr: bool,
 ) -> ComponentView:
     if game.native_linux and not game.executable:
         return ComponentView(
-            "Native Linux", NEUTRAL, "This build does not run through Proton, so DLL overrides do not apply.",
+            "Native Linux", NEUTRAL, "This build runs without Proton, so there are no launch options to set.",
         )
     state = status.state
+    dlls = dll_list(desired_proxy)
     if state == "unsupported":
         return ComponentView(
             "Manual", NEUTRAL,
-            f"Add WINEDLLOVERRIDES=\"{wine_overrides(desired_proxy)}\" to this game's launcher settings.",
+            f"ShaderDeck can't change how this game starts. So it loads {dlls} from its folder, "
+            f"set this environment variable wherever you launch it:\nWINEDLLOVERRIDES=\"{wine_overrides(desired_proxy)}\"",
         )
     if state == "unavailable":
         return ComponentView(
@@ -187,7 +198,7 @@ def launch_view(
     if state == "changed":
         return ComponentView(
             "Changed elsewhere", WARNING,
-            f"{launcher} settings no longer match what ShaderDeck applied, so they will not be overwritten. Remove the change in {launcher} to manage them here again.",
+            f"The options were edited in {launcher} after ShaderDeck set them, so ShaderDeck leaves them alone. Undo that edit in {launcher} to manage them here again.",
             removable=False,
         )
     if state == "reverted":
@@ -198,30 +209,30 @@ def launch_view(
             ),
             "Re-apply", True, removable=True,
         )
-    extras = " Source HDR also adds -insecure, which disables VAC." if desired_arguments else ""
-    hdr_text = "PROTON_ENABLE_WAYLAND=1 and PROTON_ENABLE_HDR=1" if hdr else "Proton Wayland/HDR variables not added"
-    stems = override_stems(desired_proxy)
-    override = (f"{stems[0]} override" if len(stems) == 1
-                else f"{', '.join(stems[:-1])} and {stems[-1]} overrides")
+    vac = " Also adds -insecure, which Source add-ons need. It turns off VAC, so stay off online servers." if desired_arguments else ""
+    hdr_text = "HDR output on" if hdr else "HDR output off"
     if state == "configured":
         record = status.record
-        needs_update = bool(record and (
-            record.proxy != desired_proxy
-            or tuple(record.arguments) != desired_arguments
-            or getattr(record, "hdr", True) != hdr
-            or getattr(record, "version", 2) < 2
-        ))
-        if needs_update:
-            return ComponentView(
-                "Update needed", ACCENT,
-                f"The {override} or HDR choice changed.{extras}", "Update", True, removable=True,
-            )
+        if record and record.proxy != desired_proxy:
+            reason = f"Mods were added or removed. Update so the game loads {dlls}."
+        elif record and getattr(record, "hdr", True) != hdr:
+            reason = f"Update to turn HDR output {'on' if hdr else 'off'}."
+        elif record and tuple(record.arguments) != desired_arguments:
+            reason = "Update to " + ("add -insecure for the Source add-on." if desired_arguments else "remove -insecure.")
+        elif record and getattr(record, "version", 2) < 2:
+            reason = "Set by an older ShaderDeck. Update to the current format."
+        else:
+            reason = ""
+        if reason:
+            return ComponentView("Update needed", ACCENT, reason, "Update", True, removable=True)
         return ComponentView(
-            "Configured", SUCCESS, f"{override} · {hdr_text}.{extras}", None, False, removable=True,
+            "Configured", SUCCESS, f"The game loads {dlls} from its folder · {hdr_text}.{vac}",
+            None, False, removable=True,
         )
     return ComponentView(
         "Not configured", ACCENT if game.is_ready else NEUTRAL,
-        f"Adds the {override} for {launcher} and keeps your existing options. {hdr_text}.{extras}",
+        f"Makes the game load {dlls} from its folder instead of Proton's own copy"
+        f"{', and turns on HDR output' if hdr else ''}. Your other {launcher} options stay.{vac}",
         "Configure", game.is_ready,
     )
 

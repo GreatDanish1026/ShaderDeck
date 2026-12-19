@@ -342,7 +342,7 @@ class GamePage(Gtk.Box):
         rules = self.rules = self.services.rules.current.lookup(game.name)
         warning = recommendation.rule.warning if recommendation else None
         if game.native_linux and not game.executable:
-            native = "This is a native Linux build. Windows ReShade, RenoDX and Proton DLL overrides cannot be installed into it."
+            native = "This is a native Linux build. ReShade, RenoDX and the other mods here are for Windows games, so they can't be installed into it."
             warning = f"{warning} {native}" if warning else native
         elif game.store == "Lutris" and not game.executable:
             launcher = ("This Lutris entry points at a shared launcher and the game's own executable was not found. "
@@ -874,7 +874,7 @@ class GamePage(Gtk.Box):
 
         confirm(
             self.window, "Restore previous launch options?",
-            f"ShaderDeck will remove its DLL override and put back the exact {name} settings from before.",
+            f"ShaderDeck will put back the exact {name} launch options from before it changed them.",
             "Restore", remove, destructive=True,
         )
 

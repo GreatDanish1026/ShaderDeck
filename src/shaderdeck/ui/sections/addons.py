@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from gi.repository import Adw, GLib, Gtk
 
+from ... import hdr
 from ...downloads import downloads_dir, find_new_download, source_label
 from ...status import luma_view, renodx_view, rule_notes
 from ..widgets import Badge, NotesRow, button, confirm, open_file, open_uri, set_action_button
@@ -54,14 +55,8 @@ class RenoDXRow(Adw.ExpanderRow):
         self.file_row.add_suffix(self.file_button)
         self.add_row(self.file_row)
 
-        self.nits_row = Adw.SpinRow.new_with_range(48, 4000, 50)
-        self.nits_row.set_use_markup(False)
-        self.nits_row.set_title("Peak brightness")
-        self.nits_row.set_subtitle("Your display's peak brightness in nits")
-        self.nits_row.set_digits(0)
-        self.nits_apply = button("Apply", self.apply_nits)
-        self.nits_row.add_suffix(self.nits_apply)
-        self.add_row(self.nits_row)
+        self.nits_row = PeakNitsRow(page, "RenoDX")
+        self.add_row(self.nits_row.row)
 
         self.remove_row = Adw.ActionRow(use_markup=False, title="Remove RenoDX", subtitle="ReShade and other mods stay installed")
         self.remove_row.add_suffix(button("Remove", lambda: page.confirm_remove("renodx"), destructive=True))
@@ -112,10 +107,7 @@ class RenoDXRow(Adw.ExpanderRow):
         self.watch_row.set_visible(self._watch_source is not None)
         self.file_row.set_visible(bool(mod) and game.is_ready)
         has_install = bool(install and install.renodx_name)
-        self.nits_row.set_visible(has_install)
-        if has_install and not self.nits_row.has_focus():
-            self.nits_row.set_value(install.peak_nits if install.peak_nits is not None else 1000)  # type: ignore[union-attr]
-        self.nits_apply.set_sensitive(has_install and game.is_ready and not page.busy)
+        self.nits_row.refresh(has_install)
         self.remove_row.set_visible(has_install)
 
     # -- Actions ---------------------------------------------------------------
@@ -192,20 +184,6 @@ class RenoDXRow(Adw.ExpanderRow):
             lambda path: self.page.confirm_install("renodx", path), downloads_dir(),
         )
 
-    def apply_nits(self) -> None:
-        page = self.page
-        if not page.game:
-            return
-        value = int(self.nits_row.get_value())
-        try:
-            page.services.installer.set_peak_nits(page.game.id, value)
-        except Exception as error:  # noqa: BLE001
-            page.window.error(str(error))
-            return
-        page.after_change()
-        page.window.toast(f"Peak brightness set to {value} nits")
-
-
 class LumaRow(Adw.ExpanderRow):
     def __init__(self, page: "GamePage"):
         super().__init__(use_markup=False, title="Luma", subtitle_lines=3)
@@ -221,6 +199,8 @@ class LumaRow(Adw.ExpanderRow):
         self.source_row.add_suffix(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
         self.source_row.connect("activated", lambda *_: self._open_source())
         self.add_row(self.source_row)
+        self.nits_row = PeakNitsRow(page, "Luma")
+        self.add_row(self.nits_row.row)
         self.remove_row = Adw.ActionRow(use_markup=False, title="Remove Luma", subtitle="ReShade and other mods stay installed")
         self.remove_row.add_suffix(button("Remove", lambda: page.confirm_remove("luma"), destructive=True))
         self.add_row(self.remove_row)
@@ -254,4 +234,56 @@ class LumaRow(Adw.ExpanderRow):
         self.source_row.set_visible(bool(mod and mod.source_url))
         if mod and mod.source_url:
             self.source_row.set_subtitle(mod.source_url)
+        self.nits_row.refresh(has_install)
         self.remove_row.set_visible(has_install)
+
+
+class PeakNitsRow:
+    """Peak brightness for one game's RenoDX and Luma (both read the same value). Adw.SpinRow is final."""
+
+    def __init__(self, page: "GamePage", mod: str):
+        self.row = Adw.SpinRow(
+            use_markup=False, digits=0, climb_rate=50,
+            adjustment=Gtk.Adjustment(lower=hdr.MIN_NITS, upper=hdr.MAX_NITS, step_increment=50, page_increment=250),
+        )
+        self.page = page
+        self.mod = mod
+        self.row.set_title("Peak brightness (nits)")
+        self.apply_button = button("Apply", self.apply)
+        self.row.add_suffix(self.apply_button)
+
+    def refresh(self, installed: bool) -> None:
+        page, row = self.page, self.row
+        row.set_visible(installed)
+        install = page.install
+        if not installed or not install or not page.game:
+            return
+        default = page.services.installer.default_peak_nits
+        if install.peak_nits is not None:
+            value, note = install.peak_nits, f"{self.mod} tone maps to this brightness"
+        elif default is not None:
+            value, note = default, "From Preferences"
+        else:
+            detected = page.window.display_peak()
+            value = detected[0] if detected else hdr.DEFAULT_NITS
+            note = (f"Not set, so {self.mod} uses its own default. {detected[1][0].upper()}{detected[1][1:]} "
+                    f"reports {detected[0]} nits. Set it for every game in Preferences" if detected else
+                    f"Not set, so {self.mod} uses its own default. Set it for every game in Preferences")
+        if not row.has_focus():
+            row.set_value(value)
+        row.set_subtitle(note)
+        self.apply_button.set_sensitive(page.game.is_ready and not page.busy)
+
+    def apply(self) -> None:
+        page = self.page
+        if not page.game:
+            return
+        self.row.update()  # a typed value that wasn't confirmed with Enter yet
+        value = int(self.row.get_value())
+        try:
+            page.services.installer.set_peak_nits(page.game.id, value)
+        except Exception as error:  # noqa: BLE001
+            page.window.error(str(error))
+            return
+        page.after_change()
+        page.window.toast(f"Peak brightness set to {value} nits")

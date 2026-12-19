@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from gi.repository import Adw, Gtk
 
 from ...safe_launch import launch_uri
-from ...status import launch_view
+from ...status import HDR_VARIABLES, launch_view
 from ..widgets import Badge, button, set_action_button
 
 if TYPE_CHECKING:
@@ -30,13 +30,14 @@ class LaunchGroup(Adw.PreferencesGroup):
 
         self.hdr_row = Adw.SwitchRow(use_markup=False, 
             title="HDR output",
-            subtitle="Adds PROTON_ENABLE_WAYLAND=1 and PROTON_ENABLE_HDR=1, which RenoDX needs for HDR output",
+            subtitle="Runs the game on Wayland with HDR, which RenoDX and Luma need for HDR output",
             active=True,
         )
+        self.hdr_row.set_tooltip_text(f"Sets {HDR_VARIABLES}")
         self.hdr_row.connect("notify::active", lambda *_: None if self._loading else page.refresh())
         self.add(self.hdr_row)
 
-        self.current_row = Adw.ActionRow(use_markup=False, title="Current options", subtitle_selectable=True, subtitle_lines=4)
+        self.current_row = Adw.ActionRow(use_markup=False, title="Exact options", subtitle_selectable=True, subtitle_lines=4)
         self.current_row.add_css_class("property")
         self.add(self.current_row)
 
@@ -70,6 +71,7 @@ class LaunchGroup(Adw.PreferencesGroup):
         view = launch_view(game, status, name, proxy, arguments, self.hdr_enabled())
         self.options_row.set_title(f"{name} launch options" if launchers.backend(game) else "Launch options")
         self.options_row.set_subtitle(view.subtitle)
+        self.options_row.set_subtitle_selectable(view.badge == "Manual")
         self.badge.show_view(view)
         set_action_button(self.action, view, self.page.emphasize_installs)
         self.action.set_sensitive(view.action_enabled and not page.busy and not page.safe_active)

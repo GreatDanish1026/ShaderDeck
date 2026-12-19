@@ -31,6 +31,7 @@ class Services:
         self.rules = RulesService()
         self.store = InstallStore(self.data / "installs.json")
         self.installer = Installer(self.cache, self.store, self.rules)
+        self.installer.default_peak_nits = self.settings.peak_nits
         self.backups = BackupService(self.store)
         self.catalog = CatalogService(self.cache)
         self.manifests = ManifestService(self.cache)

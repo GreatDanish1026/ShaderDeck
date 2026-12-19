@@ -29,6 +29,20 @@ class Settings:
             self.data.pop("github_token", None)
         self.save()
 
+    @property
+    def peak_nits(self) -> int | None:
+        """Preferences › HDR: the peak brightness written into RenoDX and Luma; None leaves their default."""
+        value = self.data.get("peak_nits")
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+    @peak_nits.setter
+    def peak_nits(self, value: int | None) -> None:
+        if value:
+            self.data["peak_nits"] = int(value)
+        else:
+            self.data.pop("peak_nits", None)
+        self.save()
+
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")

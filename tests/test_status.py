@@ -93,6 +93,17 @@ class LaunchViewTests(unittest.TestCase):
         self.assertIsNone(launch_view(g, LaunchStatus("changed"), "Steam", "dxgi.dll", (), True).action)
         manual = launch_view(game(store="Custom"), LaunchStatus("unsupported"), "Custom", "d3d9.dll", (), True)
         self.assertIn('WINEDLLOVERRIDES="d3d9=n,b"', manual.subtitle)
+        self.assertNotIn("PROTON_", configured.subtitle)
+        self.assertIn("dxgi.dll", configured.subtitle)
+        self.assertIn("HDR output", changed_hdr.subtitle)
+        moved = launch_view(g, LaunchStatus("configured", record=self.record()), "Steam", "dxgi.dll,dinput8.dll", (), True)
+        self.assertEqual(moved.action, "Update")
+        self.assertIn("dxgi.dll and dinput8.dll", moved.subtitle)
+
+    def test_dll_list(self):
+        from shaderdeck.status import dll_list
+        self.assertEqual(dll_list("dxgi.dll"), "dxgi.dll")
+        self.assertEqual(dll_list("dxgi.dll,winmm.dll,dinput8.dll"), "dxgi.dll, winmm.dll and dinput8.dll")
 
 
 class HealthTests(unittest.TestCase):

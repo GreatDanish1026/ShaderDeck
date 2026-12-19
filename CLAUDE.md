@@ -65,6 +65,13 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   every managed file named in `SYSTEM_DLL_NAMES`; `GamePage.sync_launch_options()` re-applies managed
   launch options when a DLL is added or removed. `Installer._claim_dll` refuses a DLL another component
   owns.
+- `hdr.py`: peak brightness. RenoDX reads `[renodx-preset1..3]` in ReShade.ini, spelled `toneMapPeakNits`
+  (Unity/generic) or `ToneMapPeakNits` (UE-Extended…), case-sensitive: `addon_spellings` scans the add-on's
+  bytes. Luma reads `ScenePeakWhite` in ReShade.ini `[Luma]` (add-on builds) or `Luma.toml` (standalone;
+  created and managed if missing). `display_peak_nits()` suggests a value: KDE's
+  `~/.config/kwinoutputconfig.json` `maxPeakBrightnessOverride`, else the EDID HDR block (TVs often omit it).
+  Preferences › HDR stores `settings.peak_nits` → `installer.default_peak_nits`, written on every RenoDX/Luma
+  install unless the game has its own `install.peak_nits`; "Apply to installed games" sets them all.
 - `shaders.py`: 14 curated packs installed to `reshade-shaders/{Shaders,Textures}/<pack>/`.
 - `launchers/`: Steam (`localconfig.vdf`), Heroic (`GamesConfig/<app>.json`, key is the misspelled
   `enviromentOptions`), Lutris (`games/<configpath>.yml`). All add the DLL override plus

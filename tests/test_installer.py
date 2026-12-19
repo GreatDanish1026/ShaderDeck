@@ -10,7 +10,7 @@ from shaderdeck.installer import (
     FileConflict, InstallError, InstallStore, Installer, is_newer_version,
     pe_architecture,
 )
-from shaderdeck.models import Game, GameInstall, LumaMod, RenoDxMod
+from shaderdeck.models import Game, GameInstall, LumaMod, ManagedFile, RenoDxMod
 
 
 def _pe(path: Path, architecture: int = 64) -> Path:
@@ -283,15 +283,59 @@ class InstallerTests(unittest.TestCase):
         installer.set_peak_nits(game.id, 1200)
 
         content = ini.read_text()
-        self.assertIn("ToneMapPeakNits =1200", content)
+        self.assertIn("ToneMapPeakNits = 1200", content)
         self.assertIn("ToneMapUINits=203", content)
         self.assertNotIn("ToneMapPeakNits = 800", content)
 
+    def test_peak_nits_uses_the_addons_spelling_and_the_default(self):
+        exe, game, installer = self._setup()
+        installer.default_peak_nits = 1800
+        installer.install_reshade(game, archive=_archive(self.root / "reshade.exe"), version="6.9.0")
+        addon = self.root / "renodx-unityengine.addon64"
+        addon.write_bytes(b"\0toneMapPeakNits\0")
+        installer.install_renodx_file(game, RenoDxMod("Unity", None), addon)
+        content = (exe.parent / "ReShade.ini").read_text()
+        self.assertIn("[renodx-preset1]\ntoneMapPeakNits=1800", content)
+        self.assertNotIn("ToneMapPeakNits", content)
+        self.assertIsNone(installer.store.get(game.id).peak_nits)
+        installer.set_peak_nits(game.id, 900)
+        self.assertEqual(installer.store.get(game.id).peak_nits, 900)
+        self.assertIn("toneMapPeakNits=900", (exe.parent / "ReShade.ini").read_text())
+
+    def test_luma_peak_nits_in_both_formats(self):
+        exe, game, installer = self._setup()
+        installer.install_reshade(game, archive=_archive(self.root / "reshade.exe"), version="6.9.0")
+        install = installer.store.get(game.id)
+        luma_addon = exe.parent / "Luma-Game.addon64"
+        luma_addon.write_bytes(b"luma")
+        install.files.append(ManagedFile(str(luma_addon), "luma", hashlib.sha256(b"luma").hexdigest(), None))
+        install.luma_name = "Game"
+        installer.store.save(install)
+        installer.set_peak_nits(game.id, 1100)
+        self.assertIn("[Luma]\nScenePeakWhite=1100", (exe.parent / "ReShade.ini").read_text())
+        self.assertTrue(installer.verify(game.id).healthy)
+
+        exe2, game2, installer2 = self._setup("game2")
+        exe2 = _pe(self.root / "game2/Game.exe")
+        standalone = exe2.parent / "Luma.dll"
+        standalone.write_bytes(b"luma")
+        install2 = GameInstall(game2.id, game2.name, str(exe2), luma_name="Game",
+                               files=[ManagedFile(str(standalone), "luma", hashlib.sha256(b"luma").hexdigest(), None)])
+        installer.store.save(install2)
+        count, failures = installer.apply_peak_nits_everywhere(1300)
+        self.assertEqual((count, failures), (2, []))
+        toml = exe2.parent / "Luma.toml"
+        self.assertEqual(toml.read_text(), "[Luma]\nScenePeakWhite = 1300\n")
+        managed = [item.path for item in installer.store.get(game2.id).files]
+        self.assertIn(str(toml), managed)
+        installer.remove_component(game2.id, "luma")
+        self.assertFalse(toml.exists())
+
     def test_peak_nits_range_is_validated(self):
         _exe, game, installer = self._setup()
-        with self.assertRaisesRegex(InstallError, "48 and 4000"):
+        with self.assertRaisesRegex(InstallError, "48 and 10000"):
             installer._configure_peak_nits(
-                GameInstall(game.id, game.name, str(game.executable)), 4001,
+                GameInstall(game.id, game.name, str(game.executable)), 10001,
             )
 
     def test_ue_extended_configures_reshade_and_proton_engine_ini(self):
