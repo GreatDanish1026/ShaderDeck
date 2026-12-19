@@ -489,3 +489,23 @@ def install_confirmation(
         heading = "Install mods for a single-player game?" if first_mod else "Before you install"
         return Confirmation(heading, " ".join([*([ANTI_CHEAT] if first_mod else []), *cautions, *details]), "Install")
     return None
+
+
+# -- Cover placeholders -----------------------------------------------------------------------
+COVER_COLORS = 9  # .cover-color-0 … 8 in the stylesheet (GNOME palette)
+_SKIPPED_WORDS = {"the", "a", "an"}
+
+
+def cover_initials(name: str) -> str:
+    """Up to two letters for a game without artwork, like an avatar: "HELLDIVERS™ 2" → "H2"."""
+    words = ["".join(ch for ch in word if ch.isalnum()) for word in name.replace("-", " ").replace(":", " ").split()]
+    words = [word for word in words if word]
+    meaningful = [word for word in words if word.casefold() not in _SKIPPED_WORDS] or words
+    return "".join(word[0] for word in meaningful[:2]).upper() or "?"
+
+
+def cover_color(name: str) -> int:
+    """A stable colour slot per game (not Python's hash(), which changes between runs)."""
+    import zlib
+
+    return zlib.crc32(name.casefold().encode()) % COVER_COLORS

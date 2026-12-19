@@ -31,7 +31,7 @@ from .sections.optiscaler import OptiScalerRow
 from .sections.maintenance import MaintenanceGroup
 from .sections.reshade import ReShadeRow
 from .sections.shaders import ShaderPacksRow
-from .widgets import Badge, button, confirm, message, open_folder, run_in_background
+from .widgets import Badge, CoverArt, button, confirm, message, open_folder, run_in_background
 
 if TYPE_CHECKING:
     from .window import ShaderDeckWindow
@@ -188,11 +188,9 @@ class GamePage(Gtk.Box):
     def _header(self) -> Gtk.Widget:
         header = Gtk.Box(spacing=20)
         header.add_css_class("game-header")
-        self.cover = Gtk.Picture(width_request=108, height_request=152, can_shrink=True)
-        self.cover.set_content_fit(Gtk.ContentFit.COVER)
-        self.cover.add_css_class("cover")
-        self.cover.set_valign(Gtk.Align.START)
-        header.append(Adw.Clamp(maximum_size=108, child=self.cover, tightening_threshold=108, valign=Gtk.Align.START))
+        self.art = CoverArt(108, 152, large=True)
+        self.art.set_valign(Gtk.Align.START)
+        header.append(Adw.Clamp(maximum_size=108, child=self.art, tightening_threshold=108, valign=Gtk.Align.START))
 
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, hexpand=True, valign=Gtk.Align.CENTER)
         self.title = Gtk.Label(xalign=0, wrap=True)
@@ -309,9 +307,9 @@ class GamePage(Gtk.Box):
         self.api_user_changed = False
         self.exe_user_changed = False
         self.title.set_label(game.name)
-        self.cover.set_paintable(None)
+        self.art.show_game(game.name)
         if game.cover_url:
-            self.window.load_artwork(game.cover_url, self.cover, lambda: self.game is game)
+            self.window.load_artwork(game.cover_url, self.art.picture, lambda: self.game is game)
         self.reshade_row.load_game(game)
         self._apply_recommendation()
         self._match()

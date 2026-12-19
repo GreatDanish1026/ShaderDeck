@@ -77,7 +77,8 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - `ui/`: window, library sidebar, game page, `sections/` (one per group), mod browser. The game page has
   "Mods" (ReShade, RenoDX, Luma, frame limiter, shader packs) and "Other Tools" (REFramework, OptiScaler,
   ASI Loader). Every section header view goes through `GamePage.gate()` → `status.blocked_view()`, which
-  shows "Blocked" without install buttons where RHI blocks installs.
+  shows "Blocked" without install buttons where RHI blocks installs. `widgets.CoverArt` shows a tinted
+  initials tile (`status.cover_initials`/`cover_color`, `.cover-color-N` CSS) until artwork loads.
 - Install confirmations: `status.install_confirmation(first_mod, warnings, cautions, details)`. Only RHI
   warnings, real risks (Source `-insecure`, first Vulkan setup) and the first mod in a game ask; later
   installs just run. Progress: `progress.reporting(window.progress_reporter())` around the worker; the

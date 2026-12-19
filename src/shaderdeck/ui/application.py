@@ -39,6 +39,18 @@ CSS = """
   background: linear-gradient(120deg, alpha(var(--accent-bg-color), .20), alpha(var(--accent-bg-color), .06));
 }
 .update-dot { min-width: 8px; min-height: 8px; border-radius: 99px; background: var(--accent-bg-color); margin-right: 4px; }
+.cover-placeholder { color: white; font-weight: 800; }
+.cover-placeholder-small { font-size: 11pt; }
+.cover-placeholder-large { font-size: 30pt; }
+.cover-color-0 { background: linear-gradient(160deg, #62a0ea, #1c71d8); }
+.cover-color-1 { background: linear-gradient(160deg, #33b2a4, #1d7a6f); }
+.cover-color-2 { background: linear-gradient(160deg, #57e389, #26a269); }
+.cover-color-3 { background: linear-gradient(160deg, #e5a50a, #b57d00); }
+.cover-color-4 { background: linear-gradient(160deg, #ffa348, #c64600); }
+.cover-color-5 { background: linear-gradient(160deg, #f66151, #c01c28); }
+.cover-color-6 { background: linear-gradient(160deg, #dc8add, #a347ba); }
+.cover-color-7 { background: linear-gradient(160deg, #9a7ed8, #613583); }
+.cover-color-8 { background: linear-gradient(160deg, #8d9db0, #4f5f73); }
 .drop-ready { box-shadow: inset 0 0 0 3px var(--accent-bg-color); }
 """
 

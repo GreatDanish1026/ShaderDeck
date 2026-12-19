@@ -268,3 +268,16 @@ class InstallConfirmationTests(unittest.TestCase):
         warned = install_confirmation(False, ["RHI: not recommended."], [], [])
         self.assertEqual((warned.action, warned.destructive), ("Install Anyway", True))
         self.assertTrue(warned.body.startswith("RHI: not recommended.\n\n"))
+
+
+class CoverPlaceholderTests(unittest.TestCase):
+    def test_initials_and_color(self):
+        from shaderdeck.status import COVER_COLORS, cover_color, cover_initials
+        self.assertEqual(cover_initials("HELLDIVERS™ 2"), "H2")
+        self.assertEqual(cover_initials("The Sinking City 2"), "SC")
+        self.assertEqual(cover_initials("Hogwarts Legacy"), "HL")
+        self.assertEqual(cover_initials("Portal"), "P")
+        self.assertEqual(cover_initials("S.T.A.L.K.E.R. 2: Heart of Chornobyl"), "S2")
+        self.assertEqual(cover_initials("™"), "?")
+        self.assertEqual(cover_color("Portal 2"), cover_color("portal 2"))
+        self.assertTrue(0 <= cover_color("Cyberpunk 2077") < COVER_COLORS)

@@ -219,3 +219,34 @@ class NotesRow(Adw.ActionRow):
                 link.set_valign(Gtk.Align.CENTER)
                 self.add_suffix(link)
                 self._links.append(link)
+
+
+class CoverArt(Gtk.Stack):
+    """A game's cover, or a tinted tile with its initials until (or unless) artwork loads."""
+
+    def __init__(self, width: int, height: int, large: bool = False):
+        super().__init__(width_request=width, height_request=height, transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.picture = Gtk.Picture(can_shrink=True)
+        self.picture.set_content_fit(Gtk.ContentFit.COVER)
+        self.picture.add_css_class("cover" if large else "cover-small")
+        self.picture.connect("notify::paintable", lambda *_: self.set_visible_child(
+            self.picture if self.picture.get_paintable() else self.placeholder))
+        self.placeholder = Gtk.Label(halign=Gtk.Align.FILL, valign=Gtk.Align.FILL, justify=Gtk.Justification.CENTER)
+        self.placeholder.add_css_class("cover-placeholder")
+        self.placeholder.add_css_class("cover-placeholder-large" if large else "cover-placeholder-small")
+        self.placeholder.add_css_class("cover" if large else "cover-small")
+        self.add_child(self.placeholder)
+        self.add_child(self.picture)
+        self._color = ""
+
+    def show_game(self, name: str) -> None:
+        """Reset to the placeholder for this game; load_artwork() then sets the picture."""
+        from ..status import cover_color, cover_initials
+
+        if self._color:
+            self.placeholder.remove_css_class(self._color)
+        self._color = f"cover-color-{cover_color(name)}"
+        self.placeholder.add_css_class(self._color)
+        self.placeholder.set_label(cover_initials(name))
+        self.picture.set_paintable(None)
+        self.set_visible_child(self.placeholder)

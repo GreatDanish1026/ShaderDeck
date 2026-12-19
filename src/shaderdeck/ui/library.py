@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Callable
 from gi.repository import Adw, Gtk
 
 from ..models import Game, GameInstall
+from .widgets import CoverArt
 
 if TYPE_CHECKING:
     from .window import ShaderDeckWindow
@@ -52,11 +53,10 @@ class GameRow(Gtk.ListBoxRow):
         self.hidden = False
         self.order = (1, game.name.casefold())
         box = Gtk.Box(spacing=12, margin_top=4, margin_bottom=4)
-        self.cover = Gtk.Picture(width_request=36, height_request=50, can_shrink=True)
-        self.cover.set_content_fit(Gtk.ContentFit.COVER)
-        self.cover.add_css_class("cover-small")
+        self.art = CoverArt(36, 50)
+        self.art.show_game(game.name)
         # Pictures take their image's natural width; clamp landscape art.
-        box.append(Adw.Clamp(maximum_size=36, child=self.cover, tightening_threshold=36))
+        box.append(Adw.Clamp(maximum_size=36, child=self.art, tightening_threshold=36))
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER, hexpand=True)
         self.name = Gtk.Label(label=game.name, xalign=0, ellipsize=3)
         self.name.add_css_class("heading")
@@ -71,7 +71,7 @@ class GameRow(Gtk.ListBoxRow):
         box.append(self.dot)
         self.set_child(box)
         if game.cover_url:
-            window.load_artwork(game.cover_url, self.cover)
+            window.load_artwork(game.cover_url, self.art.picture)
 
     def update(self, install: GameInstall | None, has_update: bool) -> str:
         self.summary.set_label(summary_for(self.game, install))
