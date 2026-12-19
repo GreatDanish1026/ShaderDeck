@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Callable
 
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, Gtk, Pango
 
 from ..models import Game, GameInstall
 from .widgets import CoverArt
@@ -58,8 +58,12 @@ class GameRow(Gtk.ListBoxRow):
         # Pictures take their image's natural width; clamp landscape art.
         box.append(Adw.Clamp(maximum_size=36, child=self.art, tightening_threshold=36))
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER, hexpand=True)
-        self.name = Gtk.Label(label=game.name, xalign=0, ellipsize=3)
+        # Long names wrap to a second line; past that the full name is in a tooltip.
+        self.name = Gtk.Label(label=game.name, xalign=0, ellipsize=3, wrap=True, lines=2,
+                              wrap_mode=Pango.WrapMode.WORD_CHAR, natural_wrap_mode=Gtk.NaturalWrapMode.WORD)
         self.name.add_css_class("heading")
+        self.name.set_has_tooltip(True)
+        self.name.connect("query-tooltip", self._name_tooltip)
         self.summary = Gtk.Label(xalign=0, ellipsize=3)
         self.summary.add_css_class("dim-label")
         self.summary.add_css_class("caption")
@@ -72,6 +76,12 @@ class GameRow(Gtk.ListBoxRow):
         self.set_child(box)
         if game.cover_url:
             window.load_artwork(game.cover_url, self.art.picture)
+
+    def _name_tooltip(self, label: Gtk.Label, _x: int, _y: int, _keyboard: bool, tooltip: Gtk.Tooltip) -> bool:
+        if not label.get_layout().is_ellipsized():
+            return False
+        tooltip.set_text(self.game.name)
+        return True
 
     def update(self, install: GameInstall | None, has_update: bool) -> str:
         self.summary.set_label(summary_for(self.game, install))
