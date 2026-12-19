@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from gi.repository import Adw, GLib, Gtk
+
+from ...downloads import downloads_dir, find_new_download, source_label
+from ...status import luma_view, renodx_view
+from ..widgets import Badge, button, confirm, open_file, open_uri, set_action_button
+
+if TYPE_CHECKING:
+    from ..game_page import GamePage
+
+ADDON_PATTERNS = ("*.addon", "*.addon32", "*.addon64", "*.zip")
+WATCH_SECONDS = 20 * 60
+
+
+class RenoDXRow(Adw.ExpanderRow):
+    def __init__(self, page: "GamePage"):
+        super().__init__(use_markup=False, title="RenoDX", subtitle_lines=3)
+        self.page = page
+        self.badge = Badge()
+        self.action = button("Install", self.install, suggested=True)
+        # ExpanderRow packs suffixes from the end, so this shows badge, then button.
+        self.add_suffix(self.action)
+        self.add_suffix(self.badge)
+
+        self.source_row = Adw.ActionRow(use_markup=False, title="Mod page", activatable=True)
+        self.source_row.add_suffix(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
+        self.source_row.connect("activated", lambda *_: self._open_source())
+        self.add_row(self.source_row)
+
+        # Shown while waiting for a browser download from Nexus or Discord.
+        self.watch_row = Adw.ActionRow(use_markup=False, title="Waiting for the download")
+        self.watch_spinner = Adw.Spinner()
+        self.watch_row.add_prefix(self.watch_spinner)
+        self.watch_row.add_suffix(button("Stop", self.stop_watching, flat=True))
+        self.add_row(self.watch_row)
+
+        self.file_row = Adw.ActionRow(use_markup=False, 
+            title="Install from a file", subtitle="Use an .addon64, .addon32 or ZIP you already downloaded",
+        )
+        self.file_row.add_suffix(button("Choose File…", self.choose_file))
+        self.add_row(self.file_row)
+
+        self.nits_row = Adw.SpinRow.new_with_range(48, 4000, 50)
+        self.nits_row.set_use_markup(False)
+        self.nits_row.set_title("Peak brightness")
+        self.nits_row.set_subtitle("Your display's peak brightness in nits")
+        self.nits_row.set_digits(0)
+        self.nits_apply = button("Apply", self.apply_nits)
+        self.nits_row.add_suffix(self.nits_apply)
+        self.add_row(self.nits_row)
+
+        self.remove_row = Adw.ActionRow(use_markup=False, title="Remove RenoDX", subtitle="ReShade and other mods stay installed")
+        self.remove_row.add_suffix(button("Remove", lambda: page.confirm_remove("renodx"), destructive=True))
+        self.add_row(self.remove_row)
+
+        self._watch_source: int | None = None
+        self._watch_since = 0.0
+        self._watch_game: str | None = None
+        self._ignored: set[Path] = set()
+        self.watch_row.set_visible(False)
+
+    def refresh(self) -> None:
+        page = self.page
+        game = page.game
+        if not game:
+            return
+        if self._watch_game and self._watch_game != game.id:
+            self.stop_watching()
+        mod = page.renodx.mod
+        install = page.install
+        latest = page.state.artifact_versions.get(mod.url) if mod and mod.url else None
+        view = renodx_view(game, install, page.health, page.renodx, latest, page.state.renodx_loaded)
+        self.set_subtitle(view.subtitle)
+        self.badge.show_view(view)
+        set_action_button(self.action, view, self.page.emphasize_installs)
+        self.action.set_sensitive(view.action_enabled and not page.busy)
+        self.set_enable_expansion(bool(mod or (install and install.renodx_name)))
+        manual = bool(mod and not mod.url and mod.source_url)
+        if mod and mod.source_url:
+            label = source_label(mod.source_url)
+            self.source_row.set_visible(True)
+            self.source_row.set_title(f"Open on {label}" if label != "the source page" else "Open mod page")
+            self.source_row.set_subtitle(
+                "Download it there while signed in; ShaderDeck picks it up from your Downloads folder"
+                if manual else mod.source_url
+            )
+        else:
+            self.source_row.set_visible(False)
+        self.watch_row.set_visible(self._watch_source is not None)
+        self.file_row.set_visible(bool(mod) and game.is_ready)
+        has_install = bool(install and install.renodx_name)
+        self.nits_row.set_visible(has_install)
+        if has_install and not self.nits_row.has_focus():
+            self.nits_row.set_value(install.peak_nits if install.peak_nits is not None else 1000)  # type: ignore[union-attr]
+        self.nits_apply.set_sensitive(has_install and game.is_ready and not page.busy)
+        self.remove_row.set_visible(has_install)
+
+    # -- Actions ---------------------------------------------------------------
+    def install(self) -> None:
+        mod = self.page.renodx.mod
+        if not mod:
+            return
+        if mod.url:
+            self.page.confirm_install("renodx")
+        else:
+            self._open_source()
+
+    def _open_source(self) -> None:
+        mod = self.page.renodx.mod
+        if not mod or not mod.source_url:
+            return
+        open_uri(mod.source_url)
+        if not mod.url:
+            self.start_watching()
+
+    def start_watching(self) -> None:
+        self.stop_watching()
+        game = self.page.game
+        if not game:
+            return
+        self._watch_game = game.id
+        self._watch_since = time.time() - 5
+        folder = downloads_dir()
+        self.watch_row.set_subtitle(f"Download the add-on in your browser. ShaderDeck is watching {folder}.")
+        self.watch_row.set_visible(True)
+        self.set_expanded(True)
+        self._watch_source = GLib.timeout_add_seconds(2, self._poll, folder)
+
+    def stop_watching(self) -> None:
+        if self._watch_source is not None:
+            GLib.source_remove(self._watch_source)
+        self._watch_source = None
+        self._watch_game = None
+        self.watch_row.set_visible(False)
+
+    def _poll(self, folder: Path) -> bool:
+        page = self.page
+        mod = page.renodx.mod
+        if not page.game or page.game.id != self._watch_game or not mod:
+            self._watch_source = None
+            self.stop_watching()
+            return GLib.SOURCE_REMOVE
+        if time.time() - self._watch_since > WATCH_SECONDS:
+            self._watch_source = None
+            self.stop_watching()
+            return GLib.SOURCE_REMOVE
+        match = find_new_download(folder, self._watch_since, mod.name, self._ignored)
+        if not match:
+            return GLib.SOURCE_CONTINUE
+        # Wait until the browser has finished writing the file.
+        size = match.path.stat().st_size
+        if getattr(self, "_last_size", None) != (match.path, size):
+            self._last_size = (match.path, size)
+            return GLib.SOURCE_CONTINUE
+        self._watch_source = None
+        self.stop_watching()
+        self._ignored.add(match.path)
+        confirm(
+            page.window, f"Install {match.path.name}?",
+            f"ShaderDeck found this new download and will install it as the {mod.name} add-on.",
+            "Install", lambda: page.confirm_install("renodx", match.path),
+            extra=("other", "Choose Another File…", self.choose_file),
+        )
+        return GLib.SOURCE_REMOVE
+
+    def choose_file(self) -> None:
+        open_file(
+            self.page.window, "Choose the RenoDX add-on", "RenoDX add-ons", ADDON_PATTERNS,
+            lambda path: self.page.confirm_install("renodx", path), downloads_dir(),
+        )
+
+    def apply_nits(self) -> None:
+        page = self.page
+        if not page.game:
+            return
+        value = int(self.nits_row.get_value())
+        try:
+            page.services.installer.set_peak_nits(page.game.id, value)
+        except Exception as error:  # noqa: BLE001
+            page.window.error(str(error))
+            return
+        page.after_change()
+        page.window.toast(f"Peak brightness set to {value} nits")
+
+
+class LumaRow(Adw.ExpanderRow):
+    def __init__(self, page: "GamePage"):
+        super().__init__(use_markup=False, title="Luma", subtitle_lines=3)
+        self.page = page
+        self.badge = Badge()
+        self.action = button("Install", lambda: page.confirm_install("luma"), suggested=True)
+        # ExpanderRow packs suffixes from the end, so this shows badge, then button.
+        self.add_suffix(self.action)
+        self.add_suffix(self.badge)
+        self.source_row = Adw.ActionRow(use_markup=False, title="Open mod page", activatable=True)
+        self.source_row.add_suffix(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
+        self.source_row.connect("activated", lambda *_: self._open_source())
+        self.add_row(self.source_row)
+        self.remove_row = Adw.ActionRow(use_markup=False, title="Remove Luma", subtitle="ReShade and other mods stay installed")
+        self.remove_row.add_suffix(button("Remove", lambda: page.confirm_remove("luma"), destructive=True))
+        self.add_row(self.remove_row)
+
+    def _open_source(self) -> None:
+        mod = self.page.luma.mod
+        if mod and mod.source_url:
+            open_uri(mod.source_url)
+
+    def refresh(self) -> None:
+        page = self.page
+        game = page.game
+        if not game:
+            return
+        mod = page.luma.mod
+        install = page.install
+        latest = page.state.artifact_versions.get(mod.url) if mod and mod.url else None
+        view = luma_view(game, install, page.health, page.luma, latest, page.state.luma_loaded)
+        subtitle = view.subtitle
+        if mod and getattr(mod, "notes", ""):
+            subtitle += f"\n{mod.notes}"
+        self.set_subtitle(subtitle)
+        self.badge.show_view(view)
+        set_action_button(self.action, view, self.page.emphasize_installs)
+        self.action.set_sensitive(view.action_enabled and not page.busy)
+        has_install = bool(install and install.luma_name)
+        self.set_enable_expansion(bool((mod and mod.source_url) or has_install))
+        self.source_row.set_visible(bool(mod and mod.source_url))
+        if mod and mod.source_url:
+            self.source_row.set_subtitle(mod.source_url)
+        self.remove_row.set_visible(has_install)

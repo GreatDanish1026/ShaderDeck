@@ -1,0 +1,669 @@
+"""Main window: library sidebar, game page, updates, safe launch and imports."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+
+from .. import __version__
+from ..discovery import detect_engine, discover_games, find_windows_executables
+from ..drop_imports import (
+    GAME_EXECUTABLE, RENODX_PACKAGE, RESHADE_TEMPLATE, SHADERDECK_BACKUP, classify_dropped_file,
+)
+from ..installer import InstallError, is_newer_version, pe_architecture, remote_artifact_version
+from ..manifest import GameManifest
+from ..models import Game, LumaMod, RenoDxMod
+from ..reshade_channels import NightlyBuild
+from ..safe_launch import SafeLaunchError, game_process_running, launch_uri
+from ..services import Services
+from ..shaders import PACKS_BY_ID
+from ..updates import artifact_update_state, installed_reshade_target, resolve_luma, resolve_renodx
+from .game_page import GamePage, install_reshade_channel
+from .library import Library
+from .mod_browser import ModBrowser
+from .state import CACHE_SECONDS, AppState, PendingUpdate
+from .widgets import button, confirm, message, open_file, run_in_background
+
+
+class ShaderDeckWindow(Adw.ApplicationWindow):
+    def __init__(self, application: Adw.Application, services: Services | None = None):
+        super().__init__(application=application, title="ShaderDeck")
+        self.set_default_size(1180, 780)
+        self.set_size_request(360, 480)
+        self.services = services or Services()
+        self.state = AppState()
+        self._busy_count = 0
+        self._versions_checked = 0.0
+        self._artifact_checks: set[str] = set()
+        self._catalog_checked = 0.0
+        self._safe_stop = threading.Event()
+        self._build()
+        self._shortcuts()
+        self.scan()
+        self.ensure_catalogs()
+        run_in_background(self.services.manifests.fetch, self._manifest_loaded)
+        self._resume_safe_session()
+
+    # -- Layout -------------------------------------------------------------------
+    def _build(self) -> None:
+        self.toasts = Adw.ToastOverlay()
+        self.split = Adw.NavigationSplitView(min_sidebar_width=280, max_sidebar_width=360)
+
+        # Sidebar
+        sidebar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        header.set_title_widget(Adw.WindowTitle(title="ShaderDeck"))
+        header.pack_start(button("", self.pick_executable, icon="list-add-symbolic", flat=True,
+                                 tooltip="Add a game executable"))
+        menu = Gio.Menu()
+        section = Gio.Menu()
+        section.append("Rescan Libraries", "win.rescan")
+        section.append("Check for Updates", "win.check-updates")
+        section.append("Browse Mods", "win.browse")
+        menu.append_section(None, section)
+        about = Gio.Menu()
+        about.append("Keyboard Shortcuts", "win.show-help-overlay")
+        about.append("About ShaderDeck", "win.about")
+        menu.append_section(None, about)
+        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
+                                       tooltip_text="Main menu", primary=True))
+        sidebar.add_top_bar(header)
+        self.update_banner = Adw.Banner(use_markup=False, button_label="Update All")
+        self.update_banner.connect("button-clicked", lambda *_: self.update_all())
+        sidebar.add_top_bar(self.update_banner)
+        self.library = Library(self, self._game_selected)
+        sidebar.set_content(self.library)
+        self.split.set_sidebar(Adw.NavigationPage(title="ShaderDeck", child=sidebar, tag="library"))
+
+        # Content
+        content = Adw.ToolbarView()
+        content_header = Adw.HeaderBar()
+        self.content_title = Adw.WindowTitle(title="")
+        content_header.set_title_widget(self.content_title)
+        self.busy_spinner = Adw.Spinner(visible=False)
+        content_header.pack_end(button("Browse Mods", self.show_mod_browser, flat=True,
+                                       tooltip="Search every RenoDX and Luma mod"))
+        content_header.pack_end(self.busy_spinner)
+        content.add_top_bar(content_header)
+        self.safe_banner = Adw.Banner(use_markup=False, button_label="Restore Mods")
+        self.safe_banner.connect("button-clicked", lambda *_: self.restore_safe_mode())
+        content.add_top_bar(self.safe_banner)
+
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        empty = Adw.StatusPage(
+            icon_name="applications-graphics-symbolic", title="Choose a Game",
+            description="Pick a game from your library to install ReShade, RenoDX, Luma and shader packs.\n"
+                        "You can also drop an add-on, INI template, backup or game executable here.",
+        )
+        self.stack.add_named(empty, "empty")
+        self.page = GamePage(self)
+        self.stack.add_named(self.page, "game")
+        content.set_content(self.stack)
+        self.content_page = Adw.NavigationPage(title="Game", child=content, tag="game")
+        self.split.set_content(self.content_page)
+
+        self.toasts.set_child(self.split)
+        self.set_content(self.toasts)
+
+        breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 720sp"))
+        breakpoint.add_setter(self.split, "collapsed", True)
+        self.add_breakpoint(breakpoint)
+
+        drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop.connect("enter", lambda *_: (self.toasts.add_css_class("drop-ready"), Gdk.DragAction.COPY)[1])
+        drop.connect("leave", lambda *_: self.toasts.remove_css_class("drop-ready"))
+        drop.connect("drop", self._dropped)
+        self.add_controller(drop)
+        self.state.listen(self._state_changed)
+        self._refresh_safe_banner()
+
+    def _shortcuts(self) -> None:
+        for name, callback, accels in (
+            ("rescan", self.scan, ["F5", "<Control>r"]),
+            ("check-updates", lambda: self.check_updates(interactive=True), []),
+            ("browse", self.show_mod_browser, ["<Control>b"]),
+            ("search", lambda: self.library.search.grab_focus(), ["<Control>f"]),
+            ("add-game", self.pick_executable, ["<Control>o"]),
+            ("about", self.show_about, []),
+        ):
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", lambda _action, _param, callback=callback: callback())
+            self.add_action(action)
+            if accels:
+                self.get_application().set_accels_for_action(f"win.{name}", accels)
+        self.get_application().set_accels_for_action("window.close", ["<Control>w"])
+        overlay = Gtk.Builder.new_from_string(SHORTCUTS_UI, -1).get_object("help_overlay")
+        self.set_help_overlay(overlay)
+
+    def show_about(self) -> None:
+        about = Adw.AboutDialog(
+            application_name="ShaderDeck", application_icon="io.github.shaderdeck.ShaderDeck",
+            version=__version__, developer_name="ShaderDeck contributors",
+            comments="Install ReShade, RenoDX, Luma and shader packs into Windows games on Linux.",
+            website="https://github.com/GreatDanish1026/ShaderDeck",
+            issue_url="https://github.com/GreatDanish1026/ShaderDeck/issues",
+            license_type=Gtk.License.GPL_3_0,
+        )
+        about.present(self)
+
+    # -- Feedback ------------------------------------------------------------------
+    def toast(self, text: str) -> None:
+        self.toasts.add_toast(Adw.Toast(title=text, timeout=4, use_markup=False))
+
+    def error(self, text: str) -> None:
+        message(self, "That didn't work", text)
+
+    def set_busy(self, busy: bool, text: str | None = None) -> None:
+        self._busy_count = max(0, self._busy_count + (1 if busy else -1))
+        self.busy_spinner.set_visible(self._busy_count > 0)
+        if busy and text:
+            self.busy_spinner.set_tooltip_text(text)
+            self.toast(text)
+
+    def load_artwork(self, url: str, picture: Gtk.Picture, still_wanted: Callable[[], bool] | None = None) -> None:
+        def done(value: object) -> None:
+            if still_wanted and not still_wanted():
+                return
+            try:
+                picture.set_paintable(Gdk.Texture.new_from_filename(str(value)))
+            except GLib.Error:
+                pass
+
+        run_in_background(lambda: self.services.artwork.fetch(url), done)
+
+    def _state_changed(self, what: str) -> None:
+        if what in ("catalogs", "manifest"):
+            self.page.catalogs_changed() if what == "catalogs" else self.page.manifest_changed()
+        elif what == "updates":
+            self.library.refresh_rows()
+            self._refresh_update_banner()
+            self.page.refresh()
+        elif what == "versions":
+            self.page.refresh()
+
+    # -- Library -------------------------------------------------------------------
+    def scan(self) -> None:
+        self.library.set_loading()
+        run_in_background(lambda: discover_games() + self._load_custom_games(), self._games_loaded,
+                          lambda error: self.error(f"Scanning failed: {error}"))
+
+    def _games_loaded(self, value: object) -> None:
+        games = sorted(value, key=lambda game: game.name.casefold())  # type: ignore[arg-type]
+        self.state.games = games
+        self.state.scanning = False
+        self.library.set_games(games)
+        if any(game.id in self.services.store.all() for game in games):
+            self.check_updates(interactive=False)
+
+    def _custom_path(self) -> Path:
+        return self.services.data / "custom-games.json"
+
+    def _load_custom_games(self) -> list[Game]:
+        try:
+            values = json.loads(self._custom_path().read_text())
+        except (OSError, ValueError):
+            return []
+        games = []
+        for value in values:
+            executable = Path(value.get("executable", ""))
+            if executable.is_file():
+                games.append(self._custom_game(executable, value.get("name")))
+        return games
+
+    @staticmethod
+    def _custom_game(executable: Path, name: str | None = None) -> Game:
+        executables = find_windows_executables(executable.parent)
+        if executable not in executables:
+            executables.insert(0, executable)
+        return Game(
+            id=f"custom:{executable}", name=name or executable.stem, store="Custom",
+            install_dir=executable.parent, executable=executable, executables=executables,
+            engine=detect_engine(executable.parent, executables),
+        )
+
+    def _save_custom_games(self) -> None:
+        values = [{"name": game.name, "executable": str(game.executable)}
+                  for game in self.state.games if game.store == "Custom" and game.executable]
+        path = self._custom_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(values, indent=2))
+
+    def pick_executable(self) -> None:
+        open_file(self, "Choose a Windows game executable", "Windows executables", ("*.exe", "*.EXE"),
+                  self.add_custom_executable)
+
+    def add_custom_executable(self, executable: Path) -> None:
+        try:
+            pe_architecture(executable)
+        except (OSError, InstallError) as error:
+            self.error(f"{executable.name} is not a Windows game executable: {error}")
+            return
+        game_id = f"custom:{executable}"
+        if any(game.id == game_id for game in self.state.games):
+            self.library.select(game_id)
+            self.toast(f"{executable.stem} is already in the library")
+            return
+        game = self._custom_game(executable)
+        self.state.games.append(game)
+        self.state.games.sort(key=lambda item: item.name.casefold())
+        self._save_custom_games()
+        self.library.set_games(self.state.games)
+        self.library.select(game_id)
+        self.toast(f"Added {game.name}")
+
+    def _game_selected(self, game: Game) -> None:
+        self.content_page.set_title(game.name)
+        self.stack.set_visible_child_name("game")
+        self.page.set_game(game)
+        self.split.set_show_content(True)
+        self.ensure_catalogs()
+
+    # -- Remote data -----------------------------------------------------------------
+    def ensure_catalogs(self) -> None:
+        now = time.monotonic()
+        if self._catalog_checked and now - self._catalog_checked < CACHE_SECONDS:
+            return
+        self._catalog_checked = now
+
+        def renodx(value: object) -> None:
+            self.state.mods = list(value)  # type: ignore[arg-type]
+            self.state.renodx_loaded = True
+            self.state.changed("catalogs")
+
+        def luma(value: object) -> None:
+            self.state.luma_mods = list(value)  # type: ignore[arg-type]
+            self.state.luma_loaded = True
+            self.state.changed("catalogs")
+
+        def failed(kind: str) -> Callable[[BaseException], None]:
+            def handler(_error: BaseException) -> None:
+                setattr(self.state, f"{kind}_loaded", True)
+                self.state.changed("catalogs")
+            return handler
+
+        run_in_background(self.services.catalog.fetch, renodx, failed("renodx"))
+        run_in_background(self.services.catalog.fetch_luma, luma, failed("luma"))
+
+    def _manifest_loaded(self, value: object) -> None:
+        if isinstance(value, GameManifest):
+            self.state.manifest = value
+            self.state.changed("manifest")
+
+    def ensure_versions(self) -> None:
+        now = time.monotonic()
+        if self._versions_checked and now - self._versions_checked < CACHE_SECONDS:
+            return
+        self._versions_checked = now
+
+        def stable(value: object) -> None:
+            self.state.latest_reshade = str(value) if value else None
+            self.state.changed("versions")
+
+        def nightly(value: object) -> None:
+            if isinstance(value, NightlyBuild):
+                self.state.latest_nightly = value
+                self.state.changed("versions")
+
+        run_in_background(self.services.installer.latest_reshade_version, stable)
+        run_in_background(self.services.reshade_channels.latest_nightly, nightly)
+
+    def ensure_artifact_version(self, url: str, game_id: str, component: str) -> None:
+        if url in self._artifact_checks or self.state.artifact_fresh(url):
+            return
+        self._artifact_checks.add(url)
+
+        def done(value: object) -> None:
+            self._artifact_checks.discard(url)
+            release = str(value) if value else None
+            self.state.artifact_versions[url] = release
+            self.state.artifact_checked[url] = time.monotonic()
+            install = self.services.store.get(game_id)
+            name = getattr(install, f"{component}_name", None) if install else None
+            stored_url = getattr(install, f"{component}_url") if install else None
+            stored_release = getattr(install, f"{component}_release") if install else None
+            # Older records did not keep their source identity; adopt a baseline.
+            if install and name and release and (stored_url is None or (stored_url == url and stored_release is None)):
+                setattr(install, f"{component}_url", url)
+                setattr(install, f"{component}_release", release)
+                self.services.store.save(install)
+            self.state.changed("versions")
+
+        def failed(_error: BaseException) -> None:
+            self._artifact_checks.discard(url)
+            self.state.artifact_checked[url] = time.monotonic()
+
+        run_in_background(lambda: remote_artifact_version(url), done, failed)
+
+    # -- Update All -------------------------------------------------------------------
+    def check_updates(self, interactive: bool = True) -> None:
+        if self.state.update_check_running:
+            return
+        if self.services.safe_mode.active():
+            if interactive:
+                self.error("Restore the game that is running without mods before updating.")
+            return
+        self.state.update_check_running = True
+        if interactive:
+            self.toast("Checking managed games for updates…")
+        services = self.services
+        games = {game.id: game for game in self.state.games}
+        manifest, mods, luma_mods = self.state.manifest, list(self.state.mods), list(self.state.luma_mods)
+        latest_reshade, latest_nightly = self.state.latest_reshade, self.state.latest_nightly
+
+        def work() -> object:
+            notes: list[str] = []
+            nonlocal manifest, mods, luma_mods, latest_reshade, latest_nightly
+            for attribute, fetch, label in (
+                ("manifest", services.manifests.fetch, "compatibility data"),
+                ("mods", services.catalog.fetch, "RenoDX catalog"),
+                ("luma_mods", services.catalog.fetch_luma, "Luma catalog"),
+                ("latest_reshade", services.installer.latest_reshade_version, "ReShade version"),
+            ):
+                try:
+                    value = fetch()
+                except Exception:  # noqa: BLE001
+                    notes.append(f"Could not refresh the {label}")
+                    continue
+                if attribute == "manifest":
+                    manifest = value
+                elif attribute == "mods":
+                    mods = value
+                elif attribute == "luma_mods":
+                    luma_mods = value
+                else:
+                    latest_reshade = value
+            installs = services.store.all()
+            if any(install.reshade_channel == "nightly" for install in installs.values()):
+                try:
+                    latest_nightly = services.reshade_channels.latest_nightly()
+                except Exception:  # noqa: BLE001
+                    notes.append("Could not refresh ReShade Nightly")
+            updates: list[PendingUpdate] = []
+            releases: dict[str, str | None] = {}
+            for game_id, install in installs.items():
+                game = games.get(game_id)
+                if not game or not game.is_ready:
+                    continue
+                if services.installer.verify(game_id).issues:
+                    notes.append(f"{game.name}: repair needed before updating")
+                    continue
+                if install.reshade_version and install.reshade_channel == "nightly":
+                    if latest_nightly and install.reshade_release != latest_nightly.release:
+                        updates.append(PendingUpdate(game, "reshade", latest_nightly.release))
+                elif install.reshade_version and latest_reshade and is_newer_version(latest_reshade, install.reshade_version):
+                    updates.append(PendingUpdate(game, "reshade", latest_reshade))
+                components: list[tuple[str, RenoDxMod | LumaMod | None]] = []
+                if install.renodx_name:
+                    components.append(("renodx", resolve_renodx(manifest, game, mods)))
+                if install.luma_name:
+                    components.append(("luma", resolve_luma(manifest, game, luma_mods)))
+                baseline = False
+                for component, mod in components:
+                    url = mod.url if mod else None
+                    if not mod or not url:
+                        continue
+                    if url not in releases:
+                        try:
+                            releases[url] = remote_artifact_version(url)
+                        except Exception:  # noqa: BLE001
+                            releases[url] = None
+                    release = releases[url]
+                    if not release:
+                        notes.append(f"{game.name}: could not check {component}")
+                        continue
+                    state = artifact_update_state(
+                        getattr(install, f"{component}_url"), getattr(install, f"{component}_release"), url, release,
+                    )
+                    if state == "baseline":
+                        setattr(install, f"{component}_url", url)
+                        setattr(install, f"{component}_release", release)
+                        baseline = True
+                    elif state == "update":
+                        updates.append(PendingUpdate(game, component, release, mod))
+                if baseline:
+                    services.store.save(install)
+                if install.shader_packs:
+                    try:
+                        for pack_id, commit in services.shaders.updates(install).items():
+                            updates.append(PendingUpdate(game, f"shaders:{pack_id}", commit))
+                    except Exception:  # noqa: BLE001
+                        notes.append(f"{game.name}: could not check shader packs")
+            return updates, notes, manifest, mods, luma_mods, latest_reshade, latest_nightly
+
+        def done(value: object) -> None:
+            updates, notes, manifest_value, mods_value, luma_value, stable, nightly = value  # type: ignore[misc]
+            state = self.state
+            state.update_check_running = False
+            state.manifest, state.mods, state.luma_mods = manifest_value, mods_value, luma_value
+            state.renodx_loaded = state.luma_loaded = True
+            state.latest_reshade, state.latest_nightly = stable, nightly
+            state.pending_updates = list(updates)
+            state.changed("updates")
+            if interactive:
+                if updates:
+                    self.update_all()
+                else:
+                    extra = f" ({len(notes)} could not be checked)" if notes else ""
+                    self.toast(f"Everything is up to date{extra}")
+
+        def failed(error: BaseException) -> None:
+            self.state.update_check_running = False
+            if interactive:
+                self.error(str(error))
+
+        run_in_background(work, done, failed)
+
+    def _refresh_update_banner(self) -> None:
+        updates = self.state.pending_updates
+        games = len({update.game.id for update in updates})
+        self.update_banner.set_title(
+            f"{len(updates)} update{'s' if len(updates) != 1 else ''} for {games} game{'s' if games != 1 else ''}"
+        )
+        self.update_banner.set_revealed(bool(updates) and not self.services.safe_mode.active())
+
+    def update_all(self) -> None:
+        updates = list(self.state.pending_updates)
+        if not updates:
+            self.check_updates(interactive=True)
+            return
+        lines = [f"• {update.game.name}: {update.label}" for update in updates[:10]]
+        if len(updates) > 10:
+            lines.append(f"• and {len(updates) - 10} more")
+        confirm(self, f"Install {len(updates)} update{'s' if len(updates) != 1 else ''}?",
+                "\n".join(lines), "Update All", lambda: self._run_updates(updates))
+
+    def _run_updates(self, updates: list[PendingUpdate]) -> None:
+        self.update_banner.set_revealed(False)
+        self.set_busy(True, f"Updating {len(updates)} component{'s' if len(updates) != 1 else ''}…")
+        services, state = self.services, self.state
+
+        def work() -> object:
+            completed, failures = [], []
+            for update in updates:
+                try:
+                    install = services.store.get(update.game.id)
+                    if not install:
+                        raise InstallError("the installation record disappeared")
+                    proxy, target = installed_reshade_target(install)
+                    if update.component == "reshade":
+                        install_reshade_channel(services, state, update.game, proxy, install.reshade_channel, False)
+                    elif update.component == "renodx" and isinstance(update.mod, RenoDxMod):
+                        services.installer.install_renodx_setup(update.game, update.mod, proxy, release=update.available)
+                    elif update.component == "luma" and isinstance(update.mod, LumaMod):
+                        services.installer.install_luma(update.game, update.mod, release=update.available)
+                    elif update.component.startswith("shaders:"):
+                        pack = PACKS_BY_ID[update.component.removeprefix("shaders:")]
+                        services.shaders.install(update.game, pack, commit=update.available)
+                    else:
+                        raise InstallError("the update package is unavailable")
+                    completed.append(update)
+                except Exception as error:  # noqa: BLE001
+                    failures.append(f"{update.game.name} ({update.label}): {error}")
+            return completed, failures
+
+        def done(value: object) -> None:
+            completed, failures = value  # type: ignore[misc]
+            self.set_busy(False)
+            self.state.pending_updates = []
+            self.state.changed("updates")
+            self.page.after_change()
+            if failures:
+                body = "\n".join(f"• {failure}" for failure in failures[:8])
+                message(self, f"Updated {len(completed)}, {len(failures)} failed", body)
+            else:
+                self.toast(f"Updated {len(completed)} component{'s' if len(completed) != 1 else ''}")
+
+        run_in_background(work, done, lambda error: (self.set_busy(False), self.error(str(error))))
+
+    # -- Safe launch -----------------------------------------------------------------
+    def confirm_safe_launch(self, game: Game) -> None:
+        confirm(
+            self, f"Launch {game.name} without mods?",
+            "ShaderDeck temporarily disables its ReShade, RenoDX and Luma files and starts the game. "
+            "Keep ShaderDeck open so they can be restored when the game exits.",
+            "Launch Without Mods", lambda: self._safe_launch(game),
+        )
+
+    def _safe_launch(self, game: Game) -> None:
+        uri = launch_uri(game)
+        if not uri or not game.executable:
+            self.error("This game has no launcher ShaderDeck can start it through.")
+            return
+        if game_process_running(game.executable):
+            self.error("The game is already running. Close it first.")
+            return
+        try:
+            session = self.services.safe_mode.enter(game)
+            Gio.AppInfo.launch_default_for_uri(uri, None)
+        except Exception as error:  # noqa: BLE001
+            try:
+                self.services.safe_mode.restore()
+            except Exception as restore_error:  # noqa: BLE001
+                self.error(f"{error}\n\nThe mods also need manual recovery: {restore_error}")
+                return
+            self.error(str(error))
+            return
+        self._watch_safe_session(Path(session.executable))
+        self.toast(f"Starting {game.name} without mods")
+
+    def _watch_safe_session(self, executable: Path) -> None:
+        self._safe_stop = threading.Event()
+        stop = self._safe_stop
+        self._refresh_safe_banner()
+        self.page.refresh()
+
+        def monitor() -> None:
+            started = self.services.safe_mode.wait_for_game(executable, stop)
+            if not stop.is_set():
+                GLib.idle_add(self._safe_game_finished, started)
+
+        threading.Thread(target=monitor, daemon=True).start()
+
+    def _resume_safe_session(self) -> None:
+        session = self.services.safe_mode.active()
+        if session:
+            self._watch_safe_session(Path(session.executable))
+
+    def _safe_game_finished(self, started: bool) -> bool:
+        session = self.restore_safe_mode(quiet=True)
+        if session:
+            self.toast(f"Mods restored for {session.game_name}" if started
+                       else f"{session.game_name} didn't start; mods restored")
+        return GLib.SOURCE_REMOVE
+
+    def restore_safe_mode(self, quiet: bool = False):
+        self._safe_stop.set()
+        try:
+            session = self.services.safe_mode.restore()
+        except SafeLaunchError as error:
+            self.error(str(error))
+            return None
+        self._refresh_safe_banner()
+        self.page.after_change() if self.page.game else None
+        if session and not quiet:
+            self.toast(f"Mods restored for {session.game_name}")
+        return session
+
+    def _refresh_safe_banner(self) -> None:
+        session = self.services.safe_mode.active()
+        self.safe_banner.set_revealed(bool(session))
+        if session:
+            self.safe_banner.set_title(f"{session.game_name} is running without mods. They come back when it exits.")
+        self._refresh_update_banner()
+
+    # -- Imports ---------------------------------------------------------------------
+    def show_mod_browser(self) -> None:
+        self.ensure_catalogs()
+        ModBrowser(self).present(self)
+
+    def import_template(self, path: Path) -> None:
+        try:
+            imported = self.services.templates.import_template(path)
+        except Exception as error:  # noqa: BLE001
+            self.error(str(error))
+            return
+        self.page.refresh()
+        self.page.reshade_row._refresh_templates(imported)
+        self.toast(f"Imported template {imported.stem}")
+
+    def _dropped(self, _target: Gtk.DropTarget, value: Gdk.FileList, _x: float, _y: float) -> bool:
+        self.toasts.remove_css_class("drop-ready")
+        files = list(value.get_files())
+        if len(files) != 1 or not files[0].get_path():
+            self.toast("Drop one local file at a time")
+            return False
+        path = Path(files[0].get_path())
+        kind = classify_dropped_file(path)
+        page = self.page
+        game = page.game
+        if kind == RESHADE_TEMPLATE:
+            self.import_template(path)
+        elif kind == GAME_EXECUTABLE:
+            self.add_custom_executable(path)
+        elif kind == SHADERDECK_BACKUP:
+            if not game or not game.is_ready:
+                self.error("Select a Windows game before restoring a backup.")
+            else:
+                page.maintenance_group.confirm_restore(path)
+        elif kind == RENODX_PACKAGE:
+            if self.services.safe_mode.active():
+                self.error("Restore the game that is running without mods first.")
+            elif not game or not game.is_ready:
+                self.error("Select a Windows game before dropping a RenoDX add-on.")
+            elif not page.renodx.mod:
+                self.error("This game has no RenoDX match or engine add-on, so ShaderDeck won't guess where the file belongs.")
+            else:
+                page.confirm_install("renodx", path)
+        else:
+            self.toast("Unsupported file. Drop an INI template, backup, RenoDX add-on or Windows executable.")
+            return False
+        return True
+
+
+SHORTCUTS_UI = """<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkShortcutsWindow" id="help_overlay">
+    <property name="modal">True</property>
+    <child>
+      <object class="GtkShortcutsSection">
+        <property name="section-name">shortcuts</property>
+        <child>
+          <object class="GtkShortcutsGroup">
+            <property name="title">General</property>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Search games</property><property name="accelerator">&lt;Control&gt;f</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Rescan libraries</property><property name="accelerator">F5</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Browse mods</property><property name="accelerator">&lt;Control&gt;b</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Add a game executable</property><property name="accelerator">&lt;Control&gt;o</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Keyboard shortcuts</property><property name="accelerator">&lt;Control&gt;question</property></object></child>
+            <child><object class="GtkShortcutsShortcut"><property name="title">Quit</property><property name="accelerator">&lt;Control&gt;q</property></object></child>
+          </object>
+        </child>
+      </object>
+    </child>
+  </object>
+</interface>
+"""

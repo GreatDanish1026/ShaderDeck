@@ -44,6 +44,8 @@ class HeroicLaunchTests(unittest.TestCase):
         settings = self.settings()
         self.assertIn({"key": "WINEDLLOVERRIDES", "value": "dxgi=n,b"}, settings["enviromentOptions"])
         self.assertIn({"key": "DXVK_HUD", "value": "fps"}, settings["enviromentOptions"])
+        self.assertIn({"key": "PROTON_ENABLE_WAYLAND", "value": "1"}, settings["enviromentOptions"])
+        self.assertIn({"key": "PROTON_ENABLE_HDR", "value": "1"}, settings["enviromentOptions"])
         self.assertTrue(settings["enableHDR"])
         self.assertTrue(settings["enableWineWayland"])
         self.assertEqual(settings["launcherArgs"], "-skipintro -insecure")
@@ -63,6 +65,8 @@ class HeroicLaunchTests(unittest.TestCase):
         overrides = [item for item in settings["enviromentOptions"] if item["key"] == "WINEDLLOVERRIDES"]
         self.assertEqual(overrides, [{"key": "WINEDLLOVERRIDES", "value": "d3d9=n,b"}])
         self.assertFalse(settings["enableHDR"])
+        keys = {item["key"] for item in settings["enviromentOptions"]}
+        self.assertNotIn("PROTON_ENABLE_HDR", keys)
         self.manager.remove(self.game)
         self.assertEqual(json.loads(self.config.read_text()), self.original)
 
@@ -114,6 +118,7 @@ class LutrisLaunchTests(unittest.TestCase):
         document = yaml.safe_load(self.config.read_text())
         self.assertEqual(document["wine"]["overrides"], {"dxgi": "n,b"})
         self.assertEqual(document["system"]["env"]["PROTON_ENABLE_HDR"], "1")
+        self.assertEqual(document["system"]["env"]["PROTON_ENABLE_WAYLAND"], "1")
         self.assertEqual(document["system"]["env"]["DXVK_HUD"], "fps")
         self.assertEqual(document["game"]["args"], "-windowed -insecure")
         self.assertEqual(self.manager.status(self.game).state, "configured")

@@ -355,7 +355,8 @@ def discover_heroic(candidates: Iterable[Path] | None = None) -> list[Game]:
 
     def collect_art(value: object) -> None:
         if isinstance(value, dict):
-            app_name, cover = value.get("app_name"), value.get("art_cover")
+            # art_square is Heroic's portrait art; art_cover is landscape.
+            app_name, cover = value.get("app_name"), value.get("art_square") or value.get("art_cover")
             if app_name and cover:
                 artwork[str(app_name)] = str(cover)
             for child in value.values():

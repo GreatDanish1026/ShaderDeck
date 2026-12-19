@@ -87,7 +87,15 @@ class HeroicLaunchManager(DocumentLaunchManager):
             )
         wanted: dict[tuple[str, ...], Any] = {(_ENV, app, "WINEDLLOVERRIDES"): f"{stem}={mode}"}
         if hdr:
-            # Heroic translates these switches for both Wine and Proton runners.
+            # Set Proton's variables explicitly, as for Steam and Lutris, and
+            # turn on Heroic's own switches, which also cover plain Wine runners.
+            for name in ("PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR"):
+                current = self.get(document, (_ENV, app, name))
+                if current != MISSING and str(current) != "1":
+                    raise LaunchOptionConflict(
+                        f"This game already sets {name}={current} in Heroic. ShaderDeck left that custom HDR setting untouched."
+                    )
+                wanted[(_ENV, app, name)] = "1"
             wanted[(app, "enableWineWayland")] = True
             wanted[(app, "enableHDR")] = True
         if arguments:
@@ -100,9 +108,10 @@ class HeroicLaunchManager(DocumentLaunchManager):
     def summary(self, document: dict[str, Any], game: Game) -> str | None:
         app = game.app_id or ""
         parts = []
-        overrides = self.get(document, (_ENV, app, "WINEDLLOVERRIDES"))
-        if overrides != MISSING:
-            parts.append(f"WINEDLLOVERRIDES={overrides}")
+        for name in ("PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR", "WINEDLLOVERRIDES"):
+            value = self.get(document, (_ENV, app, name))
+            if value != MISSING:
+                parts.append(f"{name}={value}")
         settings = document.get(app, {})
         if settings.get("enableWineWayland"):
             parts.append("Wayland")
