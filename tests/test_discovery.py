@@ -47,6 +47,26 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(games[0].executable, shipping)
         self.assertEqual(games[0].app_id, "123")
 
+    def test_symlinked_steam_roots_are_scanned_once(self):
+        root = self.root / "Steam"
+        steamapps = root / "steamapps"
+        steamapps.mkdir(parents=True)
+        (steamapps / "appmanifest_7.acf").write_text(
+            '"AppState" { "appid" "7" "name" "Linked" "installdir" "Linked" }'
+        )
+        executable = _exe(steamapps / "common/Linked/Linked.exe")
+        alias = self.root / "alias"
+        alias.symlink_to(root)
+        games = discover_steam([alias, root])
+        self.assertEqual([game.id for game in games], ["steam:7"])
+        self.assertEqual(games[0].executable, executable.resolve())
+
+    def test_wine_system_folders_are_pruned(self):
+        prefix = self.root / "pfx"
+        _exe(prefix / "drive_c/windows/system32/notepad.exe")
+        game = _exe(prefix / "drive_c/Games/Example/Example.exe")
+        self.assertEqual(find_windows_executables(prefix), [game])
+
     def test_shipping_executable_outranks_helper(self):
         root = self.root / "game"
         shipping = _exe(root / "Binaries/Win64/Example-Win64-Shipping.exe", 64)

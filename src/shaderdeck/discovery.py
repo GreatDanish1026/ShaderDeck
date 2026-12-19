@@ -4,6 +4,8 @@ import json
 import os
 import re
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
@@ -77,28 +79,85 @@ def find_steam_cover(root: Path, app_id: str) -> Path | None:
     return None
 
 
-def find_windows_executables(directory: Path, limit: int = 250) -> list[Path]:
+_WINE_SYSTEM_DIRS = (
+    "drive_c/windows", "drive_c/program files/windows", "drive_c/program files (x86)/windows",
+)
+
+
+@dataclass(slots=True)
+class DirectoryScan:
+    """Everything discovery needs from one walk of a game directory."""
+
+    executables: list[Path] = field(default_factory=list)
+    unreal: bool = False
+    unity: bool = False
+    source_engine_dll: bool = False
+    source_gameinfo: bool = False
+
+
+def scan_directory(directory: Path, limit: int = 250) -> DirectoryScan:
+    """Walk a game directory once, collecting executables and engine markers.
+
+    Older versions walked the tree several times with pathlib globs, which took
+    seconds per large game. ``os.walk`` uses ``scandir`` and lets us prune Wine
+    system folders before descending into them.
+    """
+    result = DirectoryScan()
     if not directory.is_dir():
-        return []
-    found: list[Path] = []
+        return result
+    root = str(directory)
+    prefix_length = len(root.rstrip(os.sep)) + 1
     try:
-        for path in directory.rglob("*"):
-            if len(found) >= limit:
-                break
-            relative = str(path.relative_to(directory)).casefold().replace("\\", "/")
-            wine_system = (
-                relative.startswith("drive_c/windows/")
-                or relative.startswith("drive_c/program files/windows")
-                or relative.startswith("drive_c/program files (x86)/windows")
-            )
-            if (
-                path.is_file() and not path.is_symlink() and not wine_system
-                and path.suffix.lower() == ".exe"
-            ):
-                found.append(path)
-    except (OSError, PermissionError):
+        for current, folders, files in os.walk(root, onerror=lambda _error: None):
+            relative = current[prefix_length:].replace("\\", "/").casefold()
+            if relative:
+                if relative.startswith(_WINE_SYSTEM_DIRS):
+                    folders.clear()
+                    continue
+            else:
+                result.unreal = result.unreal or any(
+                    name.casefold() == "engine" and os.path.isdir(os.path.join(current, name, "Binaries"))
+                    for name in folders
+                )
+            lower_relative = "/" + relative
+            in_paks = lower_relative.endswith("/content/paks")
+            in_unity_data = lower_relative.rsplit("/", 1)[-1].endswith("_data")
+            in_bin = lower_relative.endswith("/bin")
+            for name in files:
+                lower = name.casefold()
+                if lower.endswith(".exe"):
+                    if len(result.executables) < limit:
+                        path = os.path.join(current, name)
+                        if not os.path.islink(path):
+                            result.executables.append(Path(path))
+                elif in_paks and lower.endswith(".pak"):
+                    result.unreal = True
+                elif lower == "unityplayer.dll" or (in_unity_data and lower == "globalgamemanagers"):
+                    result.unity = True
+                elif in_bin and lower == "engine.dll":
+                    result.source_engine_dll = True
+                elif lower == "gameinfo.txt":
+                    result.source_gameinfo = True
+    except OSError:
         pass
-    return sorted(found, key=lambda path: executable_score(path, directory), reverse=True)
+    result.executables.sort(key=lambda path: executable_score(path, directory), reverse=True)
+    return result
+
+
+def engine_from_scan(scan: DirectoryScan) -> str | None:
+    if scan.unreal or any("win64-shipping" in path.name.casefold() for path in scan.executables):
+        return "Unreal Engine 4/5"
+    if scan.unity:
+        return "Unity"
+    # Source 2 uses engine2.dll/gameinfo.gi and needs a different mod. Keep
+    # this fallback deliberately limited to recognizable Source 1 layouts.
+    if scan.source_engine_dll and scan.source_gameinfo:
+        return "Source Engine 1"
+    return None
+
+
+def find_windows_executables(directory: Path, limit: int = 250) -> list[Path]:
+    return scan_directory(directory, limit).executables
 
 
 def executable_score(path: Path, root: Path) -> tuple[int, int, int]:
@@ -137,9 +196,10 @@ def executable_labels(executables: Iterable[Path]) -> list[str]:
 
 
 def _game(game_id: str, name: str, store: str, install_dir: Path, **kwargs: object) -> Game:
-    executables = find_windows_executables(install_dir)
+    scan = scan_directory(install_dir)
+    executables = scan.executables
     executable = executables[0] if executables else None
-    engine = detect_engine(install_dir, executables)
+    engine = engine_from_scan(scan)
     return Game(
         id=game_id,
         name=name,
@@ -173,30 +233,16 @@ def has_native_linux_executable(directory: Path) -> bool:
 def detect_engine(directory: Path, executables: Iterable[Path] = ()) -> str | None:
     if any("win64-shipping" in path.name.casefold() for path in executables):
         return "Unreal Engine 4/5"
-    if (directory / "Engine/Binaries").is_dir():
-        return "Unreal Engine 4/5"
+    return engine_from_scan(scan_directory(directory, limit=0))
+
+
+def _identity(path: Path) -> tuple[int, int] | str:
+    """Identify a directory by inode so symlinked or double-mounted paths match."""
     try:
-        if next(directory.glob("**/Content/Paks/*.pak"), None) is not None:
-            return "Unreal Engine 4/5"
+        info = path.stat()
+        return info.st_dev, info.st_ino
     except OSError:
-        pass
-    try:
-        if next(directory.glob("**/UnityPlayer.dll"), None) is not None:
-            return "Unity"
-        if next(directory.glob("**/*_Data/globalgamemanagers"), None) is not None:
-            return "Unity"
-    except OSError:
-        pass
-    try:
-        # Source 2 uses engine2.dll/gameinfo.gi and needs a different mod. Keep
-        # this fallback deliberately limited to recognizable Source 1 layouts.
-        engine_dll = next(directory.glob("**/bin/engine.dll"), None)
-        gameinfo = next(directory.glob("**/gameinfo.txt"), None)
-        if engine_dll and gameinfo:
-            return "Source Engine 1"
-    except OSError:
-        pass
-    return None
+        return str(path)
 
 
 def discover_steam(roots: Iterable[Path] | None = None) -> list[Game]:
@@ -208,11 +254,20 @@ def discover_steam(roots: Iterable[Path] | None = None) -> list[Game]:
         home / ".var/app/com.valvesoftware.Steam/data/Steam",
     ])
     games: dict[str, Game] = {}
+    pending: list[tuple[str, str, Path, dict[str, object]]] = []
+    seen_roots: set[object] = set()
+    seen_libraries: set[object] = set()
     for root in roots:
+        if not root.is_dir() or _identity(root) in seen_roots:
+            continue
+        seen_roots.add(_identity(root))
         for library in steam_library_paths(root):
-            steamapps = library / "steamapps"
-            if not steamapps.is_dir():
+            # Canonical paths keep install records stable on systems such as
+            # Bazzite, where /home is a symlink to /var/home.
+            steamapps = (library / "steamapps").resolve()
+            if not steamapps.is_dir() or _identity(steamapps) in seen_libraries:
                 continue
+            seen_libraries.add(_identity(steamapps))
             for manifest in steamapps.glob("appmanifest_*.acf"):
                 data = parse_appmanifest(manifest)
                 app_id = data.get("appid") or manifest.stem.removeprefix("appmanifest_")
@@ -225,14 +280,29 @@ def discover_steam(roots: Iterable[Path] | None = None) -> list[Game]:
                 if not install_dir.is_dir():
                     continue
                 prefix = steamapps / "compatdata" / app_id / "pfx"
+                if f"steam:{app_id}" in games or any(item[0] == f"steam:{app_id}" for item in pending):
+                    continue
                 cached_cover = find_steam_cover(root, app_id)
-                games[f"steam:{app_id}"] = _game(
-                    f"steam:{app_id}", name, "Steam", install_dir,
+                pending.append((f"steam:{app_id}", name, install_dir, dict(
                     app_id=app_id, prefix=prefix if prefix.exists() else None,
                     cover_url=(cached_cover.as_uri() if cached_cover else
                                f"https://cdn.cloudflare.steamstatic.com/steam/apps/{app_id}/library_600x900_2x.jpg"),
-                )
+                )))
+    for game in _build_games(pending, "Steam"):
+        games[game.id] = game
     return list(games.values())
+
+
+def _build_games(
+    pending: list[tuple[str, str, Path, dict[str, object]]], store: str,
+) -> list[Game]:
+    """Scan install directories concurrently; the work is dominated by disk I/O."""
+    if not pending:
+        return []
+    with ThreadPoolExecutor(max_workers=min(8, len(pending))) as pool:
+        return list(pool.map(
+            lambda item: _game(item[0], item[1], store, item[2], **item[3]), pending,
+        ))
 
 
 def _read_json(path: Path) -> object | None:
@@ -253,7 +323,7 @@ def discover_heroic(candidates: Iterable[Path] | None = None) -> list[Game]:
         home / ".config/heroic/nileConfig/nile/installed.json",
         home / ".var/app/com.heroicgameslauncher.hgl/config/heroic/nileConfig/nile/installed.json",
     ])
-    games: dict[str, Game] = {}
+    pending: dict[str, tuple[str, str, Path, dict[str, object]]] = {}
     artwork: dict[str, str] = {}
     artwork_files = [
         home / ".config/heroic/store_cache/legendary_library.json",
@@ -305,11 +375,11 @@ def discover_heroic(candidates: Iterable[Path] | None = None) -> list[Game]:
                 or entry.get("product_id") or fallback_id or install_dir.name
             )
             name = str(entry.get("title") or entry.get("name") or app_id)
-            games[f"heroic:{app_id}"] = _game(
-                f"heroic:{app_id}", name, "Heroic", install_dir, app_id=str(app_id),
-                cover_url=artwork.get(app_id),
+            pending[f"heroic:{app_id}"] = (
+                f"heroic:{app_id}", name, install_dir,
+                {"app_id": str(app_id), "cover_url": artwork.get(app_id)},
             )
-    return list(games.values())
+    return _build_games(list(pending.values()), "Heroic")
 
 
 def discover_lutris(database: Path | None = None) -> list[Game]:
@@ -376,6 +446,8 @@ def discover_lutris(database: Path | None = None) -> list[Game]:
 
 
 def discover_games() -> list[Game]:
-    games = discover_steam() + discover_heroic() + discover_lutris()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        providers = [pool.submit(provider) for provider in (discover_steam, discover_heroic, discover_lutris)]
+        games = [game for future in providers for game in future.result()]
     unique = {game.id: game for game in games}
     return sorted(unique.values(), key=lambda game: game.name.casefold())
