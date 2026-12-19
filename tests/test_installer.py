@@ -64,6 +64,8 @@ class InstallerTests(unittest.TestCase):
         self.assertIsNone(install.luma_url)
         self.assertIsNone(install.luma_release)
         self.assertIsNone(install.peak_nits)
+        self.assertEqual(install.reshade_channel, "stable")
+        self.assertIsNone(install.reshade_release)
 
     def test_install_and_uninstall_owned_files(self):
         exe, game, installer = self._setup("steam:1")
@@ -76,6 +78,22 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse(proxy.exists())
         self.assertFalse((exe.parent / "ReShade.ini").exists())
         self.assertIsNone(installer.store.get(game.id))
+
+    def test_nightly_dll_records_its_channel_and_release(self):
+        exe, game, installer = self._setup()
+        source = self.root / "ReShade64.dll"
+        source.write_bytes(b"nightly reshade")
+
+        installer.install_reshade_dll(
+            game, source, "dxgi.dll", "Nightly · abcdef0",
+            "nightly", "abcdef012345", target_dir=exe.parent,
+        )
+
+        install = installer.store.get(game.id)
+        self.assertEqual(install.reshade_channel, "nightly")
+        self.assertEqual(install.reshade_release, "abcdef012345")
+        self.assertEqual(install.reshade_version, "Nightly · abcdef0")
+        self.assertEqual((exe.parent / "dxgi.dll").read_bytes(), b"nightly reshade")
 
     def test_conflict_requires_opt_in_and_restores_backup(self):
         exe, game, installer = self._setup("custom:game")

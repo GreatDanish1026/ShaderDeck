@@ -515,11 +515,28 @@ class Installer:
             if dll_name not in contents.namelist():
                 raise InstallError(f"{dll_name} was not found in the ReShade package")
             contents.extract(dll_name, temporary)
-            install = self.store.get(game.id) or GameInstall(
-                game_id=game.id, game_name=game.name, executable=str(game.executable)
+            return self.install_reshade_dll(
+                game, Path(temporary) / dll_name, proxy_name, version,
+                "stable", version, allow_backup, target_dir,
             )
-            proxy_path = target_dir / proxy_name
-            self._record_copy(Path(temporary) / dll_name, proxy_path, "reshade", install, allow_backup)
+
+    def install_reshade_dll(
+        self, game: Game, source: Path, proxy_name: str, version: str,
+        channel: str, release: str, allow_backup: bool = False,
+        target_dir: Path | None = None,
+    ) -> GameInstall:
+        if not game.executable:
+            raise InstallError("Select a Windows game executable first")
+        if proxy_name not in PROXY_NAMES:
+            raise InstallError("Unsupported graphics API proxy")
+        if channel not in {"stable", "nightly"}:
+            raise InstallError("Unsupported ReShade channel")
+        target_dir = target_dir or game.executable.parent
+        install = self.store.get(game.id) or GameInstall(
+            game_id=game.id, game_name=game.name, executable=str(game.executable)
+        )
+        proxy_path = target_dir / proxy_name
+        self._record_copy(source, proxy_path, "reshade", install, allow_backup)
         ini = target_dir / "ReShade.ini"
         if not ini.exists():
             ini.write_text(
@@ -536,6 +553,8 @@ class Installer:
         )
         self._remove_stale_component_files(install, "reshade", current_paths)
         install.reshade_version = version
+        install.reshade_channel = channel
+        install.reshade_release = release
         self.store.save(install)
         return install
 

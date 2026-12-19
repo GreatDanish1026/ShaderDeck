@@ -85,6 +85,8 @@ class GameInstall:
     executable: str
     files: list[ManagedFile] = field(default_factory=list)
     reshade_version: str | None = None
+    reshade_channel: str = "stable"
+    reshade_release: str | None = None
     renodx_name: str | None = None
     renodx_url: str | None = None
     renodx_release: str | None = None

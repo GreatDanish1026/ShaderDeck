@@ -5,6 +5,7 @@ import traceback
 import webbrowser
 import json
 import time
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -36,6 +37,7 @@ from .manifest import (
 )
 from .models import Game, InstallHealth, LumaMod, RenoDxMod
 from .safe_launch import SafeLaunchError, SafeModeManager, game_process_running, launch_uri
+from .reshade_channels import NightlyBuild, ReShadeChannelService
 from .updates import (
     artifact_update_state, installed_reshade_target, resolve_luma, resolve_renodx,
 )
@@ -89,7 +91,9 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self._health_generation = 0
         self._update_all_busy = False
         self.latest_reshade: str | None = None
+        self.latest_nightly: NightlyBuild | None = None
         self._reshade_check_started = False
+        self._nightly_check_started = False
         self._reshade_checked_at = 0.0
         self._artifact_versions: dict[str, str | None] = {}
         self._artifact_checks: set[str] = set()
@@ -101,6 +105,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self._exe_signal: int | None = None
         self._api_programmatic = False
         self._api_user_changed = False
+        self._channel_programmatic = False
         self._api_detection_generation = 0
         self.store = InstallStore(data_dir() / "installs.json")
         self.installer = Installer(cache_dir(), self.store)
@@ -109,6 +114,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.game_manifest = bundled_manifest()
         self.artwork = ArtworkService(cache_dir())
         self.launch_options = SteamLaunchOptionManager(data_dir() / "launch-options.json")
+        self.reshade_channels = ReShadeChannelService()
         self.safe_mode = SafeModeManager(data_dir() / "safe-mode.json", self.store)
         self._safe_launch_stop = threading.Event()
         self._build()
@@ -291,6 +297,10 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         reshade_card, reshade_actions = self._component_card(
             "ReShade", "Latest full add-on build, configured for Proton", self.reshade_status
         )
+        self.reshade_channel = Gtk.DropDown.new_from_strings(["Stable", "Nightly"])
+        self.reshade_channel.set_tooltip_text("Choose the ReShade release channel for this game")
+        self.reshade_channel.connect("notify::selected", self._reshade_channel_changed)
+        reshade_actions.append(self.reshade_channel)
         self.api = Gtk.DropDown.new_from_strings([label for label, _proxy in API_CHOICES])
         self.api.set_tooltip_text("Choose the graphics API used by the game")
         self.api.connect("notify::selected", self._api_changed)
@@ -446,6 +456,12 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             except Exception:
                 latest_reshade = self.latest_reshade
                 notes.append("ReShade version could not be refreshed")
+            nightly_build = self.latest_nightly
+            if any(install.reshade_channel == "nightly" for install in self.store.all().values()):
+                try:
+                    nightly_build = self.reshade_channels.latest_nightly()
+                except Exception:
+                    notes.append("ReShade Nightly could not be refreshed")
 
             updates: list[PendingUpdate] = []
             game_by_id = {game.id: game for game in games}
@@ -459,7 +475,10 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                 if health.issues:
                     notes.append(f"{game.name}: repair required before updating")
                     continue
-                if (
+                if install.reshade_version and install.reshade_channel == "nightly":
+                    if nightly_build and install.reshade_release != nightly_build.release:
+                        updates.append(PendingUpdate(game, "reshade", nightly_build.release))
+                elif (
                     install.reshade_version and latest_reshade
                     and is_newer_version(latest_reshade, install.reshade_version)
                 ):
@@ -499,7 +518,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                         updates.append(PendingUpdate(game, component, release, mod))
                 if changed_baseline:
                     self.store.save(install)
-            return updates, baselined, notes, manifest, mods, luma_mods, latest_reshade
+            return updates, baselined, notes, manifest, mods, luma_mods, latest_reshade, nightly_build
 
         self._background(work, self._update_all_checked)
 
@@ -507,11 +526,12 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self._update_all_busy = False
         self.update_all_button.set_label("Update All")
         self._refresh_update_all()
-        updates, baselined, notes, manifest, mods, luma_mods, latest = value  # type: ignore[misc]
+        updates, baselined, notes, manifest, mods, luma_mods, latest, nightly = value  # type: ignore[misc]
         self.game_manifest = manifest
         self.mods = mods
         self.luma_mods = luma_mods
         self.latest_reshade = latest
+        self.latest_nightly = nightly
         if not updates:
             message = "All managed components are current"
             if baselined:
@@ -560,10 +580,15 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                         raise InstallError("installation record disappeared")
                     proxy, reshade_target = installed_reshade_target(install)
                     if update.component == "reshade":
-                        self.installer.install_reshade(
-                            update.game, proxy, version=update.available,
-                            target_dir=reshade_target,
-                        )
+                        if install.reshade_channel == "nightly":
+                            self._install_reshade_channel(
+                                update.game, proxy, "nightly", False,
+                            )
+                        else:
+                            self.installer.install_reshade(
+                                update.game, proxy, version=update.available,
+                                target_dir=reshade_target,
+                            )
                     elif update.component == "renodx" and isinstance(update.mod, RenoDxMod):
                         self.installer.install_renodx_setup(
                             update.game, update.mod, proxy, release=update.available,
@@ -696,6 +721,14 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.verify_button.set_sensitive(False)
         self.repair_button.set_visible(False)
         self.game_title.set_label(self.current.name)
+        installed = self.store.get(self.current.id)
+        self._channel_programmatic = True
+        try:
+            self.reshade_channel.set_selected(
+                1 if installed and installed.reshade_channel == "nightly" else 0
+            )
+        finally:
+            self._channel_programmatic = False
         engine = f"  •  {self.current.engine}" if self.current.engine else ""
         platform = "  •  Native Linux" if self.current.native_linux else ""
         self.game_meta.set_label(f"{self.current.store}{engine}{platform}  •  {self.current.install_dir}")
@@ -718,6 +751,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self._match_current()
         self._match_luma_current()
         self._ensure_latest_reshade()
+        self._ensure_latest_nightly()
         self._ensure_catalogs()
         self._verify_current()
 
@@ -847,6 +881,16 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             self.api_hint.set_label("Manual graphics API selection")
             self.api_hint.set_visible(True)
         self._refresh_launch_options()
+
+    def _selected_reshade_channel(self) -> str:
+        return "nightly" if self.reshade_channel.get_selected() == 1 else "stable"
+
+    def _reshade_channel_changed(self, *_: object) -> None:
+        if self._channel_programmatic:
+            return
+        self._refresh_status()
+        if self._selected_reshade_channel() == "nightly":
+            self._ensure_latest_nightly()
 
     def _detect_current_api(self) -> None:
         self._api_detection_generation += 1
@@ -1398,23 +1442,43 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         if not self.current:
             return
         install = self.store.get(self.current.id)
+        selected_channel = self._selected_reshade_channel()
         if install and install.reshade_version:
             repair = bool(self.current_health and self.current_health.needs_repair("reshade"))
+            channel_change = install.reshade_channel != selected_channel
+            nightly_update = bool(
+                selected_channel == "nightly" and self.latest_nightly
+                and install.reshade_channel == "nightly"
+                and install.reshade_release != self.latest_nightly.release
+            )
+            stable_update = bool(
+                selected_channel == "stable" and self.latest_reshade
+                and install.reshade_channel == "stable"
+                and is_newer_version(self.latest_reshade, install.reshade_version)
+            )
             if repair:
                 self.reshade_status.set_label("Repair needed")
                 self.install_reshade_button.set_label("Repair")
                 self.install_reshade_button.set_sensitive(self.current.is_ready)
-            elif self.latest_reshade and is_newer_version(self.latest_reshade, install.reshade_version):
-                self.reshade_status.set_label(f"Update available · {self.latest_reshade}")
+            elif channel_change:
+                self.reshade_status.set_label(f"Switch to {selected_channel.title()}")
+                self.install_reshade_button.set_label("Switch channel")
+                self.install_reshade_button.set_sensitive(self.current.is_ready)
+            elif nightly_update or stable_update:
+                available = self.latest_nightly.label if nightly_update else self.latest_reshade
+                self.reshade_status.set_label(f"Update available · {available}")
                 self.install_reshade_button.set_label("Update")
                 self.install_reshade_button.set_sensitive(self.current.is_ready)
             else:
-                self.reshade_status.set_label(f"Installed · {install.reshade_version}")
+                channel = "Nightly" if install.reshade_channel == "nightly" else "Stable"
+                self.reshade_status.set_label(f"Installed · {install.reshade_version} · {channel}")
                 self.install_reshade_button.set_label("Installed")
                 self.install_reshade_button.set_sensitive(False)
         else:
             self.reshade_status.set_label("Not installed")
-            self.install_reshade_button.set_label("Install latest")
+            self.install_reshade_button.set_label(
+                "Install Nightly" if selected_channel == "nightly" else "Install latest"
+            )
             self.install_reshade_button.set_sensitive(self.current.is_ready)
         self.remove_button.set_sensitive(bool(install and install.files))
         self.remove_reshade_button.set_visible(bool(install and install.reshade_version))
@@ -1444,6 +1508,25 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             self._reshade_check_started = False
             self._reshade_checked_at = time.monotonic()
             self.latest_reshade = str(value) if value else None
+            self._refresh_status()
+
+        self._background(work, done, quiet=True)
+
+    def _ensure_latest_nightly(self) -> None:
+        if self._nightly_check_started or self.latest_nightly is not None:
+            return
+        self._nightly_check_started = True
+
+        def work() -> object:
+            try:
+                return self.reshade_channels.latest_nightly()
+            except Exception:
+                return None
+
+        def done(value: object) -> None:
+            self._nightly_check_started = False
+            if isinstance(value, NightlyBuild):
+                self.latest_nightly = value
             self._refresh_status()
 
         self._background(work, done, quiet=True)
@@ -1562,6 +1645,30 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             return
         self._run_install(component, allow_backup=False, local_file=local_file)
 
+    def _install_reshade_channel(
+        self, game: Game, proxy: str, channel: str, allow_backup: bool,
+    ) -> object:
+        existing = self.store.get(game.id)
+        _old_proxy, target_dir = installed_reshade_target(existing) if existing else (proxy, None)
+        if channel == "stable":
+            return self.installer.install_reshade(
+                game, proxy, allow_backup, version=self.latest_reshade,
+                target_dir=target_dir,
+            )
+        build = self.reshade_channels.latest_nightly()
+        architecture = pe_architecture(game.executable)  # type: ignore[arg-type]
+        archive = self.reshade_channels.download_nightly(build, architecture, cache_dir())
+        with tempfile.TemporaryDirectory(prefix="shaderdeck-nightly-") as temporary:
+            source = self.reshade_channels.extract_dll(
+                archive, architecture, Path(temporary) / f"ReShade{architecture}.dll",
+            )
+            result = self.installer.install_reshade_dll(
+                game, source, proxy, build.label, "nightly", build.release,
+                allow_backup, target_dir,
+            )
+        self.latest_nightly = build
+        return result
+
     def _run_install(
         self, component: str, allow_backup: bool, local_file: Path | None = None,
     ) -> None:
@@ -1574,18 +1681,25 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         renodx_mod = self.current_mod
         luma_mod = self.current_luma
         installed = self.store.get(game.id)
+        reshade_channel = self._selected_reshade_channel()
         needs_reshade = bool(component == "renodx" and (not installed or not installed.reshade_version))
         self._toast("Installing ReShade and RenoDX…" if needs_reshade else f"Installing {component}…")
 
         def work() -> object:
             if component == "reshade":
-                return self.installer.install_reshade(game, proxy, allow_backup)
+                return self._install_reshade_channel(
+                    game, proxy, reshade_channel, allow_backup,
+                )
             if not renodx_mod:
                 if component == "renodx":
                     raise InstallError("No RenoDX match is selected")
             if component == "renodx":
                 release = self._artifact_versions.get(renodx_mod.url or "")
                 selected_proxy = "d3d9.dll" if self._is_source_fallback(renodx_mod) else proxy
+                if needs_reshade:
+                    self._install_reshade_channel(
+                        game, selected_proxy, reshade_channel, allow_backup,
+                    )
                 return self.installer.install_renodx_setup(
                     game, renodx_mod, selected_proxy, allow_backup, release, local_file,
                 )
