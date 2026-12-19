@@ -12,8 +12,8 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - Flatpak (GNOME 50 runtime; SDK and org.flatpak.Builder installed in the user scope):
   `flatpak run org.flatpak.Builder --user --install --force-clean --disable-rofiles-fuse build-dir packaging/io.github.shaderdeck.ShaderDeck.json`
   then `flatpak run io.github.shaderdeck.ShaderDeck`.
-- Work happens on branch `ux-overhaul` (pushed to the private GitHub repo; `main` is behind). Commit or push
-  only when the owner asks.
+- `ux-overhaul` was merged into `main` through PR #1 (2026-12-19). Start new work on a branch off `main` and
+  merge it through a pull request (the owner's choice: safest). Commit or push only when the owner asks.
 - Never write to the owner's real game folders, prefixes or launcher configs while testing: use a temporary
   `XDG_DATA_HOME`/`XDG_CACHE_HOME` and a synthetic game (fake PE `.exe` under a temp dir).
 - `tools/sandbox.py [--flatpak] [--reset] [--checklist]`: the owner's manual test bed. Runs the app with
