@@ -17,7 +17,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import net
+from . import net, progress
 from .installer import InstallError, Installer, sha256
 from .models import Game, GameInstall, ManagedFile
 from .updates import installed_reshade_target
@@ -196,7 +196,7 @@ class ShaderPackService:
         temporary = archive.with_suffix(".part")
         try:
             with urllib.request.urlopen(self._request(url), timeout=120) as response, temporary.open("wb") as output:
-                shutil.copyfileobj(response, output)
+                progress.download(response, output, pack.name)
             if not zipfile.is_zipfile(temporary):
                 raise InstallError(f"The {pack.name} download is not a valid archive")
             temporary.replace(archive)

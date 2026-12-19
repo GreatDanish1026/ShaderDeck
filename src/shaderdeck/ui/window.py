@@ -16,7 +16,7 @@ from ..drop_imports import (
 )
 from ..installer import InstallError, is_newer_version, pe_architecture, remote_artifact_version
 from ..limiters import limiter_for
-from .. import reframework
+from .. import progress, reframework
 from ..manifest import GameManifest
 from ..models import Game, LumaMod, RenoDxMod
 from ..reshade_channels import NightlyBuild
@@ -174,7 +174,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
 
     # -- Feedback ------------------------------------------------------------------
     def toast(self, text: str) -> None:
-        self.toasts.add_toast(Adw.Toast(title=text, timeout=4, use_markup=False))
+        self._last_toast = Adw.Toast(title=text, timeout=4, use_markup=False)
+        self.toasts.add_toast(self._last_toast)
 
     def error(self, text: str) -> None:
         message(self, "That didn't work", text)
@@ -185,11 +186,27 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         if busy and text:
             self.busy_spinner.set_tooltip_text(text)
             self._dismiss_busy_toast()
+            # An earlier result ("ReShade installed") would otherwise hold the progress back in the queue.
+            last = getattr(self, "_last_toast", None)
+            if last:
+                last.dismiss()
+                self._last_toast = None
             # Stays while the work runs, so the result toast isn't queued behind a stale "Installing…".
             self._busy_toast = Adw.Toast(title=text, timeout=0, use_markup=False)
             self.toasts.add_toast(self._busy_toast)
         elif self._busy_count == 0:
             self._dismiss_busy_toast()
+
+    def progress_reporter(self, prefix: str = "") -> Callable[[str], None]:
+        """For progress.reporting() on a worker thread: shows each step in the busy toast."""
+        def show(text: str) -> bool:
+            toast = getattr(self, "_busy_toast", None)
+            if toast:
+                toast.set_title(prefix + text)
+            self.busy_spinner.set_tooltip_text(prefix + text)
+            return False
+
+        return lambda text: GLib.idle_add(show, text)
 
     def _dismiss_busy_toast(self) -> None:
         toast = getattr(self, "_busy_toast", None)
@@ -554,34 +571,37 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
 
         def work() -> object:
             completed, failures = [], []
-            for update in updates:
+            for number, update in enumerate(updates, start=1):
+                step = self.progress_reporter(f"{number} of {len(updates)} · " if len(updates) > 1 else "")
+                step(f"Updating {update.label} for {update.game.name}…")
                 try:
-                    install = services.store.get(update.game.id)
-                    if not install:
-                        raise InstallError("the installation record disappeared")
-                    proxy, target = installed_reshade_target(install)
-                    if update.component == "reshade":
-                        install_reshade_channel(services, state, update.game, proxy, install.reshade_channel, False)
-                    elif update.component == "renodx" and isinstance(update.mod, RenoDxMod):
-                        services.installer.install_renodx_setup(update.game, update.mod, proxy, release=update.available)
-                    elif update.component == "luma" and isinstance(update.mod, LumaMod):
-                        services.installer.install_luma(update.game, update.mod, release=update.available)
-                    elif update.component == "optiscaler" and install.optiscaler_dll:
-                        install_optiscaler(services, state, update.game, install.optiscaler_dll,
-                                           install.optiscaler_dlss_inputs, False, release=update.available)
-                    elif update.component == "asi" and install.asi_dll:
-                        install_asi(services, state, update.game, install.asi_dll, False, release=update.available)
-                    elif update.component == "reframework":
-                        install_reframework(services, state, update.game, False, release=update.available)
-                    elif update.component == "limiter" and install.limiter_id:
-                        limiter = limiter_for(install.limiter_id, state.nvidia_gpu)
-                        install_limiter(services, state, update.game, limiter, False, release=update.available)
-                    elif update.component.startswith("shaders:"):
-                        pack = PACKS_BY_ID[update.component.removeprefix("shaders:")]
-                        services.shaders.install(update.game, pack, commit=update.available)
-                    else:
-                        raise InstallError("the update package is unavailable")
-                    completed.append(update)
+                    with progress.reporting(step):
+                        install = services.store.get(update.game.id)
+                        if not install:
+                            raise InstallError("the installation record disappeared")
+                        proxy, target = installed_reshade_target(install)
+                        if update.component == "reshade":
+                            install_reshade_channel(services, state, update.game, proxy, install.reshade_channel, False)
+                        elif update.component == "renodx" and isinstance(update.mod, RenoDxMod):
+                            services.installer.install_renodx_setup(update.game, update.mod, proxy, release=update.available)
+                        elif update.component == "luma" and isinstance(update.mod, LumaMod):
+                            services.installer.install_luma(update.game, update.mod, release=update.available)
+                        elif update.component == "optiscaler" and install.optiscaler_dll:
+                            install_optiscaler(services, state, update.game, install.optiscaler_dll,
+                                               install.optiscaler_dlss_inputs, False, release=update.available)
+                        elif update.component == "asi" and install.asi_dll:
+                            install_asi(services, state, update.game, install.asi_dll, False, release=update.available)
+                        elif update.component == "reframework":
+                            install_reframework(services, state, update.game, False, release=update.available)
+                        elif update.component == "limiter" and install.limiter_id:
+                            limiter = limiter_for(install.limiter_id, state.nvidia_gpu)
+                            install_limiter(services, state, update.game, limiter, False, release=update.available)
+                        elif update.component.startswith("shaders:"):
+                            pack = PACKS_BY_ID[update.component.removeprefix("shaders:")]
+                            services.shaders.install(update.game, pack, commit=update.available)
+                        else:
+                            raise InstallError("the update package is unavailable")
+                        completed.append(update)
                 except Exception as error:  # noqa: BLE001
                     failures.append(f"{update.game.name} ({update.label}): {error}")
             return completed, failures

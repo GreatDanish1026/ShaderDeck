@@ -458,3 +458,34 @@ def blocked_view(view: ComponentView, offers_install: bool = False) -> Component
     if not view.action and not offers_install:
         return view  # "No match" and the like: nothing is being withheld
     return replace(view, badge="Blocked", tone=NEUTRAL, action=None, action_enabled=False)
+
+
+# -- Install confirmations --------------------------------------------------------------------
+ANTI_CHEAT = "Mods can trigger anti-cheat. Don't use them in protected online games."
+
+
+@dataclass(frozen=True, slots=True)
+class Confirmation:
+    heading: str
+    body: str
+    action: str
+    destructive: bool = False
+
+
+def install_confirmation(
+    first_mod: bool, warnings: list[str], cautions: list[str], details: list[str],
+) -> Confirmation | None:
+    """Whether an install needs a dialog, and which one; None installs right away.
+
+    warnings: RHI advises against it (always asked, destructive button).
+    cautions: changes with real risk, such as -insecure disabling VAC or the experimental Vulkan setup.
+    details: what will happen, shown only when a dialog appears for another reason.
+    first_mod: nothing from ShaderDeck is in this game yet, so the anti-cheat reminder is due once."""
+    if warnings:
+        return Confirmation("Not recommended for this game",
+                            "\n\n".join([*warnings, " ".join([ANTI_CHEAT, *cautions, *details])]),
+                            "Install Anyway", destructive=True)
+    if cautions or first_mod:
+        heading = "Install mods for a single-player game?" if first_mod else "Before you install"
+        return Confirmation(heading, " ".join([*([ANTI_CHEAT] if first_mod else []), *cautions, *details]), "Install")
+    return None

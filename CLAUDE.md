@@ -78,6 +78,10 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   "Mods" (ReShade, RenoDX, Luma, frame limiter, shader packs) and "Other Tools" (REFramework, OptiScaler,
   ASI Loader). Every section header view goes through `GamePage.gate()` → `status.blocked_view()`, which
   shows "Blocked" without install buttons where RHI blocks installs.
+- Install confirmations: `status.install_confirmation(first_mod, warnings, cautions, details)`. Only RHI
+  warnings, real risks (Source `-insecure`, first Vulkan setup) and the first mod in a game ask; later
+  installs just run. Progress: `progress.reporting(window.progress_reporter())` around the worker; the
+  installer calls `progress.report()` / `progress.download()` (thread-local) and the busy toast shows it.
 - `host.py`: host processes/commands, via `flatpak-spawn --host` inside the sandbox.
 - `config.py`: XDG dirs; inside Flatpak, copies `~/.local/share/shaderdeck` once (marker `.migrated`).
 

@@ -17,7 +17,7 @@ from . import net
 
 from .ini_templates import parse_ini_template
 from .limiters import Limiter, is_pe_file
-from . import asi_loader, optiscaler, reframework
+from . import asi_loader, optiscaler, progress, reframework
 from .rules import EMPTY as EMPTY_RULES, UE_RENODX_DEFAULTS, GameRules, RulesService, unreal_major
 from .vulkan import (
     LAYER_KEYS, VULKAN_PROXY, LayerRegistration, VulkanLoaderService, add_layer,
@@ -193,12 +193,12 @@ class Installer:
             raise InstallError("Could not determine the latest ReShade release")
         return max(versions)[1]
 
-    def _download(self, url: str, destination: Path) -> Path:
+    def _download(self, url: str, destination: Path, label: str = "files") -> Path:
         destination.parent.mkdir(parents=True, exist_ok=True)
         temporary = destination.with_suffix(destination.suffix + ".part")
         try:
             with urllib.request.urlopen(self._request(url), timeout=60) as response, temporary.open("wb") as output:
-                shutil.copyfileobj(response, output)
+                progress.download(response, output, label)
             temporary.replace(destination)
         except Exception:
             temporary.unlink(missing_ok=True)
@@ -208,7 +208,7 @@ class Installer:
     def download_reshade(self, version: str) -> Path:
         archive = self.cache_dir / f"ReShade_Setup_{version}_Addon.exe"
         if not archive.exists():
-            self._download(RESHade_DOWNLOAD.format(version=version), archive)
+            self._download(RESHade_DOWNLOAD.format(version=version), archive, "ReShade")
         if not zipfile.is_zipfile(archive):
             archive.unlink(missing_ok=True)
             raise InstallError("The downloaded ReShade installer is not a valid archive")
@@ -697,7 +697,7 @@ class Installer:
             raise InstallError("This RenoDX entry must be downloaded from its source page")
         filename = Path(mod.url.split("?", 1)[0]).name
         with tempfile.TemporaryDirectory(prefix="shaderdeck-") as temporary:
-            source = self._download(mod.url, Path(temporary) / filename)
+            source = self._download(mod.url, Path(temporary) / filename, "RenoDX")
             return self.install_renodx_file(game, mod, source, allow_backup, release)
 
     def install_renodx_setup(
@@ -712,7 +712,7 @@ class Installer:
                 raise InstallError("This RenoDX entry must be downloaded from its source page")
             filename = Path(mod.url.split("?", 1)[0]).name
             with tempfile.TemporaryDirectory(prefix="shaderdeck-setup-") as temporary:
-                downloaded = self._download(mod.url, Path(temporary) / filename)
+                downloaded = self._download(mod.url, Path(temporary) / filename, "RenoDX")
                 return self.install_renodx_setup(
                     game, mod, proxy_name, allow_backup, release, downloaded,
                     reshade_archive, reshade_version,
@@ -854,7 +854,7 @@ class Installer:
             game_id=game.id, game_name=game.name, executable=str(game.executable)
         )
         with tempfile.TemporaryDirectory(prefix="shaderdeck-luma-") as temporary:
-            archive_path = self._download(mod.url, Path(temporary) / "luma.zip")
+            archive_path = self._download(mod.url, Path(temporary) / "luma.zip", "Luma")
             if mod.sha256 and sha256(archive_path) != mod.sha256:
                 raise InstallError("The Luma package failed SHA-256 verification")
             if not zipfile.is_zipfile(archive_path):
@@ -990,7 +990,7 @@ class Installer:
         url = limiter.url(bits)
         if source is None:
             with tempfile.TemporaryDirectory(prefix="shaderdeck-limiter-") as temporary:
-                downloaded = self._download(url, Path(temporary) / limiter.filename(bits))
+                downloaded = self._download(url, Path(temporary) / limiter.filename(bits), limiter.name)
                 return self.install_limiter(game, limiter, allow_backup, release, downloaded, version)
         if not is_pe_file(source):
             raise InstallError(f"The downloaded {limiter.name} add-on is not a valid DLL")
@@ -1060,7 +1060,8 @@ class Installer:
         shutil.rmtree(partial, ignore_errors=True)
         partial.mkdir(parents=True)
         try:
-            archive = self._download(url, partial / "OptiScaler.7z")
+            archive = self._download(url, partial / "OptiScaler.7z", "OptiScaler")
+            progress.report("Unpacking OptiScaler…")
             optiscaler.extract(archive, partial / "files")
             archive.unlink()
         except ValueError as error:
@@ -1123,6 +1124,7 @@ class Installer:
             install.optiscaler_reshade = dll_name
         else:
             moved_backup = None
+        progress.report("Copying OptiScaler into the game folder…")
         for file_source, target in planned:
             self._record_copy(file_source, target, "optiscaler", install, allow_backup)
             if target == destination and moved_backup:
@@ -1186,7 +1188,7 @@ class Installer:
             raise InstallError(f"{dll_name} is kept free for {reserved[dll_name.casefold()]} in {game.name}")
         if source is None:
             with tempfile.TemporaryDirectory(prefix="shaderdeck-asi-") as temporary:
-                archive = self._download(asi_loader.url(bits), Path(temporary) / "Ultimate-ASI-Loader.zip")
+                archive = self._download(asi_loader.url(bits), Path(temporary) / "Ultimate-ASI-Loader.zip", "ASI Loader")
                 return self.install_asi_loader(game, dll_name, allow_backup, release, archive, version)
         with tempfile.TemporaryDirectory(prefix="shaderdeck-asi-") as temporary:
             try:
@@ -1232,7 +1234,7 @@ class Installer:
             raise InstallError("REFramework supports 64-bit RE Engine games only")
         if source is None:
             with tempfile.TemporaryDirectory(prefix="shaderdeck-reframework-") as temporary:
-                archive = self._download(reframework.URL, Path(temporary) / "REFramework.zip")
+                archive = self._download(reframework.URL, Path(temporary) / "REFramework.zip", "REFramework")
                 return self.install_reframework(game, allow_backup, release, archive, version)
         with tempfile.TemporaryDirectory(prefix="shaderdeck-reframework-") as temporary:
             try:

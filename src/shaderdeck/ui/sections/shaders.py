@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from gi.repository import Adw, Gtk
 
+from ... import progress
 from ...installer import FileConflict
 from ...shaders import PACKS_BY_ID, SHADER_PACKS, STANDARD_PACK, ShaderPack
 from ..widgets import Badge, button, confirm, open_uri, run_in_background
@@ -137,7 +138,13 @@ class ShaderPacksRow(Adw.ExpanderRow):
             else:
                 page.window.error(str(error))
 
-        run_in_background(lambda: page.services.shaders.install(game, pack, allow_backup), done, failed)
+        reporter = page.window.progress_reporter()
+
+        def work() -> object:
+            with progress.reporting(reporter):
+                return page.services.shaders.install(game, pack, allow_backup)
+
+        run_in_background(work, done, failed)
 
     def remove_pack(self, pack_id: str) -> None:
         page = self.page

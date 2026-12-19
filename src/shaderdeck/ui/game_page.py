@@ -11,14 +11,14 @@ from ..api_detection import GraphicsApiDetection, detect_graphics_api
 from ..installer import FileConflict, InstallError, pe_architecture
 from ..launchers import LaunchOptionError
 from ..manifest import recommendation_for
-from .. import asi_loader, net, optiscaler, reframework
+from .. import asi_loader, net, optiscaler, progress, reframework
 from ..limiters import Limiter, limiter_for, release_tag
 from ..models import Game, GameInstall, InstallHealth
 from ..rules import GameRules, rules_executable
 from ..safe_launch import game_process_running, launch_uri
 from ..status import (
     ModMatch, callout_text, install_blocked_reason, install_warnings, is_source_fallback, match_luma_mod,
-    ComponentView, blocked_view, match_renodx, needs_reframework_first, next_repair_component, quick_setup_offers_renodx,
+    ComponentView, blocked_view, install_confirmation, match_renodx, needs_reframework_first, next_repair_component, quick_setup_offers_renodx,
 )
 from ..updates import installed_reshade_target, launch_dlls
 from ..vulkan import VULKAN_PROXY
@@ -593,54 +593,57 @@ class GamePage(Gtk.Box):
 
     def confirm_install(self, component: str, local_file: Path | None = None,
                         then: Callable[[], None] | None = None) -> None:
+        """Install, asking first only when it matters (status.install_confirmation)."""
         if not self.game:
             return
-        mod = self.renodx.mod
-        extra = ""
-        if component == "renodx" and is_source_fallback(mod):  # type: ignore[arg-type]
-            extra = (" The Source Engine add-on needs -insecure, which disables VAC; "
-                     "ShaderDeck adds it to the launch options. Stay off protected servers while it is installed.")
-        limiter = self.limiter(component.split(":", 1)[1]) if component.startswith("limiter:") else None
-        if limiter:
-            current = self.install.limiter_id if self.install else None
-            if current and current != limiter.id:
-                extra += f" {limiter.name} replaces {self.limiter(current).name}: only one limiter can be installed."
-        asi_target = self._asi_target(component)
-        if component.startswith("asi"):
-            if self.install and self.install.asi_dll and asi_target != self.install.asi_dll:
-                extra += f" The ASI Loader moves from {self.install.asi_dll} to {asi_target}."
-            elif not (self.install and self.install.asi_dll):
-                extra += f" The ASI Loader is installed as {asi_target}."
-        if component.startswith("optiscaler"):
-            target = self._optiscaler_target(component)
-            installed_as = self.install.optiscaler_dll if self.install else None
-            if installed_as and target != installed_as:
-                extra += f" OptiScaler moves from {installed_as} to {target}."
-            elif not installed_as:
-                extra += f" OptiScaler is installed as {target} and adds about 300 MB of files to the game folder."
-            if self.optiscaler_row.notes.get(target or "") == "reshade":
-                extra += " ReShade moves to ReShade64.dll and loads through OptiScaler."
-        if needs_reframework_first(self.game, self.install, component):
-            extra += " REFramework (dinput8.dll) is installed first: RE Engine games need it before ReShade."
-        reshade_comes_along = bool(limiter and not (self.install and self.install.reshade_version))
-        if self.selected_proxy() == VULKAN_PROXY and (component in ("reshade", "renodx") or reshade_comes_along):
-            extra += (" Vulkan support is experimental: ShaderDeck installs the official Vulkan loader beside the game "
-                      "and registers ReShade in the game's Wine prefix.")
         blocked = install_blocked_reason(self.rules)
         if blocked:
             message(self.window, "Can't install mods in this game", blocked)
             return
         install = self.install
+        mod = self.renodx.mod
+        cautions: list[str] = []
+        details: list[str] = []
+        if component == "renodx" and is_source_fallback(mod):  # type: ignore[arg-type]
+            cautions.append("The Source Engine add-on needs -insecure, which disables VAC; ShaderDeck adds it to the "
+                            "launch options. Stay off protected servers while it is installed.")
+        limiter = self.limiter(component.split(":", 1)[1]) if component.startswith("limiter:") else None
+        if limiter:
+            current = install.limiter_id if install else None
+            if current and current != limiter.id:
+                details.append(f"{limiter.name} replaces {self.limiter(current).name}: only one limiter can be installed.")
+        if component.startswith("asi"):
+            target = self._asi_target(component)
+            if install and install.asi_dll and target != install.asi_dll:
+                details.append(f"The ASI Loader moves from {install.asi_dll} to {target}.")
+            elif not (install and install.asi_dll):
+                details.append(f"The ASI Loader is installed as {target}.")
+        if component.startswith("optiscaler"):
+            target = self._optiscaler_target(component)
+            installed_as = install.optiscaler_dll if install else None
+            if installed_as and target != installed_as:
+                details.append(f"OptiScaler moves from {installed_as} to {target}.")
+            elif not installed_as:
+                details.append(f"OptiScaler is installed as {target} and adds about 300 MB of files to the game folder.")
+            if self.optiscaler_row.notes.get(target or "") == "reshade":
+                details.append("ReShade moves to ReShade64.dll and loads through OptiScaler.")
+        if needs_reframework_first(self.game, install, component):
+            details.append("REFramework (dinput8.dll) is installed first: RE Engine games need it before ReShade.")
+        reshade_comes_along = bool(limiter and not (install and install.reshade_version))
+        if self.selected_proxy() == VULKAN_PROXY and (component in ("reshade", "renodx") or reshade_comes_along) \
+                and not (install and install.reshade_version):
+            cautions.append("Vulkan support is experimental: ShaderDeck installs the official Vulkan loader beside the "
+                            "game and registers ReShade in the game's Wine prefix.")
         warnings = install_warnings(self.rules, limiter.rules_key if limiter else component.split(":")[0],
                                     bool(install and install.reshade_version) or component == "reframework")
-        body = "Mods can trigger anti-cheat. Don't use them in protected online games." + extra
         run = lambda: self.run_install(component, local_file=local_file, then=then)  # noqa: E731
-        if warnings:
-            # Like RHI: RHI's testers advise against this, so make the user confirm it explicitly.
-            confirm(self.window, "Not recommended for this game", "\n\n".join([*warnings, body]),
-                    "Install Anyway", run, destructive=True)
+        first_mod = not (install and install.files)
+        ask = install_confirmation(first_mod, warnings, cautions, details)
+        if ask is None:
+            run()
             return
-        confirm(self.window, "Install mods for a single-player game?", body, "Install", run)
+        # RHI's testers advise against warned installs, so those need the explicit "Install Anyway".
+        confirm(self.window, ask.heading, ask.body, ask.action, run, destructive=ask.destructive)
 
     def _optiscaler_target(self, component: str) -> str | None:
         installed = self.install.optiscaler_dll if self.install else None
@@ -684,6 +687,7 @@ class GamePage(Gtk.Box):
         name = limiter.name if limiter else COMPONENT_NAMES.get(component.split(":")[0], component)
         asi_target = self._asi_target(component) if component.startswith("asi") else None
         optiscaler_target = self._optiscaler_target(component) if component.startswith("optiscaler") else None
+        reshade_joins = bool(optiscaler_target and self.optiscaler_row.notes.get(optiscaler_target) == "reshade")
         dlss_inputs = self.optiscaler_row.dlss_inputs()
         label = f"ReShade and {name}" if needs_reshade else name
         reframework_first = needs_reframework_first(game, install, component)
@@ -692,8 +696,13 @@ class GamePage(Gtk.Box):
         changes_dlls = (reframework_first or component == "reframework" or component.startswith("asi")
                         or component.startswith("optiscaler"))
         self.set_busy(True, f"Installing {label}…")
+        reporter = self.window.progress_reporter()
 
         def work() -> object:
+            with progress.reporting(reporter):
+                return perform()
+
+        def perform() -> object:
             if reframework_first or component == "reframework":
                 result = install_reframework(self.services, self.state, game, allow_backup)
                 if component == "reframework":
@@ -736,7 +745,7 @@ class GamePage(Gtk.Box):
                 else:
                     note = "Source add-on installed. Add -insecure in your launcher and stay off protected servers."
             self.after_change()
-            self.window.toast(note or f"{label} installed")
+            self.window.toast(note or f"{label} installed" + (". ReShade now loads through it." if reshade_joins else ""))
             if changes_dlls:
                 self.sync_launch_options()
             if then:

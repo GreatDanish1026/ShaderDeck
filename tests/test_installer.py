@@ -413,7 +413,7 @@ class InstallerTests(unittest.TestCase):
             bundle.writestr("Luma-Prey/Luma-Prey.addon64", b"luma addon")
             bundle.writestr("Luma-Prey/Luma.ini", b"[Luma]")
             bundle.writestr("Luma-Prey/Licenses/Luma_LICENSE.md", b"license")
-        installer._download = lambda _url, destination: Path(archive)  # type: ignore[method-assign]
+        installer._download = lambda _url, destination, _label="files": Path(archive)  # type: ignore[method-assign]
         mod = LumaMod("Prey", "https://example.test/Luma-Prey.zip")
         installer.install_luma(game, mod, release="release-1")
         self.assertEqual((exe.parent / "Luma-Prey.addon64").read_bytes(), b"luma addon")
@@ -592,7 +592,7 @@ class InstallerTests(unittest.TestCase):
         with zipfile.ZipFile(archive, "w") as bundle:
             bundle.writestr("Luma.addon64", b"verified")
         checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
-        installer._download = lambda _url, _destination: archive  # type: ignore[method-assign]
+        installer._download = lambda _url, _destination, _label="files": archive  # type: ignore[method-assign]
         installer.install_luma(
             game, LumaMod("Verified", "https://example.test/luma.zip", sha256=checksum),
         )
@@ -608,7 +608,7 @@ class InstallerTests(unittest.TestCase):
         with zipfile.ZipFile(second, "w") as bundle:
             bundle.writestr("Luma.addon64", b"version two")
         archives = iter((first, second))
-        installer._download = lambda _url, _destination: next(archives)  # type: ignore[method-assign]
+        installer._download = lambda _url, _destination, _label="files": next(archives)  # type: ignore[method-assign]
         mod = LumaMod("Game", "https://example.test/luma.zip")
         installer.install_luma(game, mod, release="one")
         installer.install_luma(game, mod, release="two")
@@ -622,7 +622,7 @@ class InstallerTests(unittest.TestCase):
         with zipfile.ZipFile(archive, "w") as bundle:
             bundle.writestr("Luma-BioShock Series.addon", b"luma")
             bundle.writestr("Luma/Settings.hlsl", b"settings")
-        installer._download = lambda _url, _destination: archive  # type: ignore[method-assign]
+        installer._download = lambda _url, _destination, _label="files": archive  # type: ignore[method-assign]
         mod = LumaMod("BioShock Remastered", "https://example.test/luma.zip")
         installer.install_luma(game, mod, release="one")
         installed_addon = exe.parent / "Luma-BioShock Series.addon"
@@ -637,7 +637,7 @@ class InstallerTests(unittest.TestCase):
         archive = self.root / "unsafe.zip"
         with zipfile.ZipFile(archive, "w") as bundle:
             bundle.writestr("../outside.dll", b"unsafe")
-        installer._download = lambda _url, destination: Path(archive)  # type: ignore[method-assign]
+        installer._download = lambda _url, destination, _label="files": Path(archive)  # type: ignore[method-assign]
         with self.assertRaises(Exception):
             installer.install_luma(game, LumaMod("Unsafe", "https://example.test/unsafe.zip"))
         self.assertFalse((self.root / "outside.dll").exists())

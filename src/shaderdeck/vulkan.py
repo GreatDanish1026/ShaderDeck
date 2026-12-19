@@ -24,7 +24,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
-from . import net
+from . import net, progress
 
 VULKAN_PROXY = "vulkan-1.dll"
 LOADER_ARCHIVE_URL = "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip"
@@ -202,7 +202,7 @@ class VulkanLoaderService:
         temporary = archive.with_suffix(".part")
         try:
             with urllib.request.urlopen(self._request(LOADER_ARCHIVE_URL), timeout=120) as response, temporary.open("wb") as output:
-                shutil.copyfileobj(response, output)
+                progress.download(response, output, "the Vulkan loader")
             if not zipfile.is_zipfile(temporary):
                 raise VulkanSetupError("The Vulkan runtime download is not a valid archive")
             temporary.replace(archive)

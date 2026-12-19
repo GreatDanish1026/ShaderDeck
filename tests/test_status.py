@@ -254,3 +254,17 @@ class BlockedViewTests(unittest.TestCase):
         self.assertIs(blocked_view(no_match), no_match)
         limiter = blocked_view(ComponentView("Optional", "neutral", "ReLimiter or Display Commander…"), offers_install=True)
         self.assertEqual(limiter.badge, "Blocked")
+
+
+class InstallConfirmationTests(unittest.TestCase):
+    def test_rules(self):
+        from shaderdeck.status import ANTI_CHEAT, install_confirmation
+        self.assertIsNone(install_confirmation(False, [], [], ["OptiScaler is installed as dxgi.dll."]))
+        first = install_confirmation(True, [], [], ["REFramework is installed first."])
+        self.assertEqual(first.heading, "Install mods for a single-player game?")
+        self.assertEqual(first.body, f"{ANTI_CHEAT} REFramework is installed first.")
+        caution = install_confirmation(False, [], ["-insecure disables VAC."], [])
+        self.assertEqual((caution.heading, caution.body), ("Before you install", "-insecure disables VAC."))
+        warned = install_confirmation(False, ["RHI: not recommended."], [], [])
+        self.assertEqual((warned.action, warned.destructive), ("Install Anyway", True))
+        self.assertTrue(warned.body.startswith("RHI: not recommended.\n\n"))
