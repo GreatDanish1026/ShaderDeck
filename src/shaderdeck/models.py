@@ -87,6 +87,8 @@ class GameInstall:
     reshade_version: str | None = None
     reshade_channel: str = "stable"
     reshade_release: str | None = None
+    reshade_template: str | None = None
+    reshade_template_backup: str | None = None
     renodx_name: str | None = None
     renodx_url: str | None = None
     renodx_release: str | None = None

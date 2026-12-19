@@ -66,6 +66,8 @@ class InstallerTests(unittest.TestCase):
         self.assertIsNone(install.peak_nits)
         self.assertEqual(install.reshade_channel, "stable")
         self.assertIsNone(install.reshade_release)
+        self.assertIsNone(install.reshade_template)
+        self.assertIsNone(install.reshade_template_backup)
 
     def test_install_and_uninstall_owned_files(self):
         exe, game, installer = self._setup("steam:1")
@@ -156,6 +158,66 @@ class InstallerTests(unittest.TestCase):
             [(issue.path.name, issue.reason) for issue in health.issues],
             [("ReShade.ini", "missing")],
         )
+
+    def test_reshade_template_merges_switches_and_restores_original(self):
+        exe, game, installer = self._setup()
+        installer.install_reshade(
+            game, archive=_archive(self.root / "reshade.exe"), version="6.9.0",
+        )
+        reshade_ini = exe.parent / "ReShade.ini"
+        reshade_ini.write_text(
+            "[GENERAL]\nEffectSearchPaths=Original shaders\nTextureSearchPaths=Keep me\n"
+            "\n[SCREENSHOT]\nSavePath=Old path\n"
+        )
+        saved = installer.store.get(game.id)
+        record = next(item for item in saved.files if Path(item.path) == reshade_ini)
+        record.sha256 = hashlib.sha256(reshade_ini.read_bytes()).hexdigest()
+        installer.store.save(saved)
+        original = reshade_ini.read_text()
+        first = self.root / "Cinema.ini"
+        first.write_text(
+            "[GENERAL]\nEffectSearchPaths=Cinema shaders\n"
+            "[SCREENSHOT]\nSavePath=Captures\n"
+        )
+        second = self.root / "Performance.ini"
+        second.write_text("[GENERAL]\nEffectSearchPaths=Fast shaders\n")
+
+        installer.apply_reshade_template(game.id, first)
+        backup = Path(installer.store.get(game.id).reshade_template_backup)
+        self.assertEqual(backup.read_text(), original)
+        self.assertIn("EffectSearchPaths=Cinema shaders", reshade_ini.read_text())
+        self.assertIn("TextureSearchPaths=Keep me", reshade_ini.read_text())
+        self.assertIn("SavePath=Captures", reshade_ini.read_text())
+        self.assertTrue(installer.verify(game.id).healthy)
+
+        installer.apply_reshade_template(game.id, second)
+        self.assertEqual(backup.read_text(), original)
+        self.assertIn("EffectSearchPaths=Fast shaders", reshade_ini.read_text())
+        self.assertEqual(installer.store.get(game.id).reshade_template, "Performance.ini")
+
+        installer.restore_reshade_template(game.id)
+        self.assertEqual(reshade_ini.read_text(), original)
+        self.assertFalse(backup.exists())
+        restored = installer.store.get(game.id)
+        self.assertIsNone(restored.reshade_template)
+        self.assertIsNone(restored.reshade_template_backup)
+        self.assertTrue(installer.verify(game.id).healthy)
+
+    def test_uninstall_removes_template_backup(self):
+        _exe, game, installer = self._setup()
+        installer.install_reshade(
+            game, archive=_archive(self.root / "reshade.exe"), version="6.9.0",
+        )
+        template = self.root / "Template.ini"
+        template.write_text("[GENERAL]\nPresetPath=Preset.ini\n")
+        install = installer.apply_reshade_template(game.id, template)
+        backup = Path(install.reshade_template_backup)
+        self.assertTrue(backup.exists())
+
+        installer.remove_component(game.id, "reshade")
+
+        self.assertFalse(backup.exists())
+        self.assertIsNone(installer.store.get(game.id))
 
     def test_reinstall_repairs_a_missing_managed_addon(self):
         exe, game, installer = self._setup()

@@ -13,6 +13,7 @@ import urllib.parse
 import zipfile
 from pathlib import Path
 
+from .ini_templates import parse_ini_template
 from .models import (
     Game, GameInstall, InstallHealth, LumaMod, ManagedFile,
     ManagedFileIssue, RenoDxMod,
@@ -766,10 +767,84 @@ class Installer:
         self.store.save(install)
         return install
 
+    @staticmethod
+    def _reshade_ini_record(install: GameInstall) -> ManagedFile:
+        record = next(
+            (item for item in install.files if Path(item.path).name.casefold() == "reshade.ini"),
+            None,
+        )
+        if not record:
+            raise InstallError("ReShade.ini is not managed for this game")
+        return record
+
+    def apply_reshade_template(self, game_id: str, template: Path) -> GameInstall:
+        install = self.store.get(game_id)
+        if not install or not install.reshade_version:
+            raise InstallError("Install ReShade before applying an INI template")
+        try:
+            values = parse_ini_template(template.read_text(errors="replace"))
+        except OSError as error:
+            raise InstallError(f"Could not read {template.name}: {error}") from error
+        record = self._reshade_ini_record(install)
+        destination = Path(record.path)
+        if not destination.is_file():
+            raise InstallError("ReShade.ini is missing; repair ReShade before applying a template")
+
+        if install.reshade_template_backup:
+            backup = Path(install.reshade_template_backup)
+            if not backup.is_file():
+                raise InstallError("The pre-template ReShade.ini backup is missing")
+        else:
+            backup = destination.with_name(f"{destination.name}.shaderdeck-template-backup")
+            if backup.exists():
+                backup = destination.with_name(
+                    f"{destination.name}.shaderdeck-template-backup-{int(time.time())}"
+                )
+            shutil.copy2(destination, backup)
+
+        merged = self._ini_with_values(destination.read_text(errors="replace"), values)
+        temporary = destination.with_name(f".{destination.name}.shaderdeck-template-tmp")
+        try:
+            temporary.write_text(merged)
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+        record.sha256 = sha256(destination)
+        install.reshade_template = template.name
+        install.reshade_template_backup = str(backup)
+        self.store.save(install)
+        return install
+
+    def restore_reshade_template(self, game_id: str) -> GameInstall:
+        install = self.store.get(game_id)
+        if not install or not install.reshade_template_backup:
+            raise InstallError("No pre-template ReShade.ini backup is available")
+        record = self._reshade_ini_record(install)
+        destination = Path(record.path)
+        backup = Path(install.reshade_template_backup)
+        if not backup.is_file():
+            raise InstallError("The pre-template ReShade.ini backup is missing")
+        temporary = destination.with_name(f".{destination.name}.shaderdeck-template-tmp")
+        try:
+            shutil.copy2(backup, temporary)
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+        backup.unlink()
+        record.sha256 = sha256(destination)
+        install.reshade_template = None
+        install.reshade_template_backup = None
+        self.store.save(install)
+        return install
+
     def uninstall(self, game_id: str, component: str | None = None) -> None:
         install = self.store.get(game_id)
         if not install:
             return
+        if component in (None, "reshade", "renodx") and install.reshade_template_backup:
+            Path(install.reshade_template_backup).unlink(missing_ok=True)
+            install.reshade_template = None
+            install.reshade_template_backup = None
         kept: list[ManagedFile] = []
         for item in install.files:
             if component and item.component != component:

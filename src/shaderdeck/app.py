@@ -30,6 +30,7 @@ from .installer import (
     FileConflict, InstallError, InstallStore, Installer, is_newer_version,
     pe_architecture, remote_artifact_version,
 )
+from .ini_templates import TemplateLibrary
 from .launch_options import SteamLaunchOptionManager
 from .manifest import (
     GameManifest, ManifestService, bundled_manifest, match_manifest_luma,
@@ -115,6 +116,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.artwork = ArtworkService(cache_dir())
         self.launch_options = SteamLaunchOptionManager(data_dir() / "launch-options.json")
         self.reshade_channels = ReShadeChannelService()
+        self.template_library = TemplateLibrary(data_dir() / "reshade-templates")
         self.safe_mode = SafeModeManager(data_dir() / "safe-mode.json", self.store)
         self._safe_launch_stop = threading.Event()
         self._build()
@@ -317,6 +319,25 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.remove_reshade_button.add_css_class("destructive-action")
         self.remove_reshade_button.connect("clicked", lambda *_: self._confirm_component_remove("reshade"))
         reshade_actions.append(self.remove_reshade_button)
+        template_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        template_row.append(Gtk.Label(label="INI template", xalign=0))
+        self.template_dropdown = Gtk.DropDown.new_from_strings(["No templates saved"])
+        self.template_dropdown.set_hexpand(True)
+        self.template_dropdown.set_tooltip_text(
+            "Merge a reusable template into ReShade.ini while preserving unrelated settings"
+        )
+        template_row.append(self.template_dropdown)
+        self.import_template_button = Gtk.Button(label="Import…")
+        self.import_template_button.connect("clicked", lambda *_: self._pick_reshade_template())
+        template_row.append(self.import_template_button)
+        self.apply_template_button = Gtk.Button(label="Apply", sensitive=False)
+        self.apply_template_button.add_css_class("suggested-action")
+        self.apply_template_button.connect("clicked", lambda *_: self._apply_reshade_template())
+        template_row.append(self.apply_template_button)
+        self.restore_template_button = Gtk.Button(label="Restore", visible=False)
+        self.restore_template_button.connect("clicked", lambda *_: self._restore_reshade_template())
+        template_row.append(self.restore_template_button)
+        reshade_card.append(template_row)
         self.detail_box.append(reshade_card)
 
         self.renodx_status = Gtk.Label(label="Checking catalog…")
@@ -1025,6 +1046,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                 self.install_reshade_button, self.install_renodx_button, self.install_luma_button,
                 self.remove_reshade_button, self.remove_renodx_button, self.remove_luma_button,
                 self.remove_button, self.repair_button, self.apply_peak_button,
+                self.apply_template_button, self.restore_template_button,
                 self.configure_launch_button, self.remove_launch_button,
                 self.update_all_button,
             ):
@@ -1489,6 +1511,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self._match_current()
         self._match_luma_current()
         self._refresh_peak_nits()
+        self._refresh_templates()
         self._refresh_safe_launch()
 
     def _ensure_latest_reshade(self) -> None:
@@ -1583,6 +1606,93 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.install_luma_button.set_sensitive(False)
         self.peak_nits.set_sensitive(False)
         self.apply_peak_button.set_sensitive(False)
+        self.apply_template_button.set_sensitive(False)
+        self.restore_template_button.set_sensitive(False)
+
+    def _refresh_templates(self, selected: Path | None = None) -> None:
+        templates = self.template_library.templates()
+        self._reshade_templates = templates
+        self.template_dropdown.set_model(Gtk.StringList.new(
+            [path.stem for path in templates] or ["No templates saved"]
+        ))
+        if templates:
+            index = next(
+                (position for position, path in enumerate(templates) if selected and path == selected),
+                0,
+            )
+            self.template_dropdown.set_selected(index)
+        install = self.store.get(self.current.id) if self.current else None
+        ready = bool(
+            self.current and self.current.is_ready and install and install.reshade_version
+            and not self.safe_mode.active()
+        )
+        self.apply_template_button.set_sensitive(bool(ready and templates))
+        has_backup = bool(install and install.reshade_template_backup)
+        self.restore_template_button.set_visible(has_backup)
+        self.restore_template_button.set_sensitive(bool(ready and has_backup))
+        if install and install.reshade_template:
+            self.template_dropdown.set_tooltip_text(
+                f"Applied: {install.reshade_template}. Applying another template keeps the original backup."
+            )
+        else:
+            self.template_dropdown.set_tooltip_text(
+                "Merge a reusable template into ReShade.ini while preserving unrelated settings"
+            )
+
+    def _pick_reshade_template(self) -> None:
+        picker = Gtk.FileDialog(title="Import a ReShade INI template")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        ini_filter = Gtk.FileFilter(name="INI configuration files")
+        ini_filter.add_pattern("*.ini")
+        ini_filter.add_pattern("*.INI")
+        filters.append(ini_filter)
+        picker.set_filters(filters)
+        picker.open(self, None, self._reshade_template_picked)
+
+    def _reshade_template_picked(self, picker: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+        try:
+            selected = picker.open_finish(result).get_path()
+        except GLib.Error:
+            return
+        if not selected:
+            return
+        try:
+            imported = self.template_library.import_template(Path(selected))
+        except Exception as error:
+            self._error(str(error))
+            return
+        self._refresh_templates(imported)
+        self._toast(f"Imported {imported.stem}")
+
+    def _apply_reshade_template(self) -> None:
+        if not self.current:
+            return
+        templates = getattr(self, "_reshade_templates", [])
+        selected = self.template_dropdown.get_selected()
+        if selected >= len(templates):
+            return
+        try:
+            self.installer.apply_reshade_template(self.current.id, templates[selected])
+        except Exception as error:
+            self._error(str(error))
+            return
+        self.current_health = None
+        self._refresh_status()
+        self._verify_current()
+        self._toast(f"Applied {templates[selected].stem}")
+
+    def _restore_reshade_template(self) -> None:
+        if not self.current:
+            return
+        try:
+            self.installer.restore_reshade_template(self.current.id)
+        except Exception as error:
+            self._error(str(error))
+            return
+        self.current_health = None
+        self._refresh_status()
+        self._verify_current()
+        self._toast("Restored the pre-template ReShade configuration")
 
     def _refresh_peak_nits(self) -> None:
         if not self.current:
