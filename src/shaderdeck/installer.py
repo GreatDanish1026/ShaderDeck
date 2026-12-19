@@ -17,7 +17,7 @@ from . import net
 
 from .ini_templates import parse_ini_template
 from .limiters import Limiter, is_pe_file
-from . import asi_loader, reframework
+from . import asi_loader, optiscaler, reframework
 from .rules import EMPTY as EMPTY_RULES, UE_RENODX_DEFAULTS, GameRules, RulesService, unreal_major
 from .vulkan import (
     LAYER_KEYS, VULKAN_PROXY, LayerRegistration, VulkanLoaderService, add_layer,
@@ -102,6 +102,12 @@ def is_newer_version(available: str, installed: str) -> bool:
 
 def remote_artifact_version(url: str) -> str:
     """Return a stable fingerprint without downloading the artifact body."""
+    latest = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/releases/latest", url)
+    if latest:  # a release whose asset names change (OptiScaler): its tag is the version
+        tag = net.github_latest_tag(latest.group(1))
+        if not tag:
+            raise OSError(f"No release found for {latest.group(1)}")
+        return tag
     request = net.request(url, method="HEAD")
     with urllib.request.urlopen(request, timeout=20) as response:
         resolved = urllib.parse.urlsplit(response.geturl())
@@ -615,6 +621,11 @@ class Installer:
             current_paths = self._install_vulkan_layer(game, source, install, allow_backup, target_dir)
         else:
             proxy_path = target_dir / proxy_name
+            if self._owner(install, proxy_path) == "optiscaler":
+                # OptiScaler holds this name and loads ReShade itself (LoadReshade=true).
+                proxy_path = target_dir / optiscaler.RESHADE_NAME
+                install.optiscaler_reshade = proxy_name
+                self._set_optiscaler_ini(install, target_dir, "Plugins", "LoadReshade", "true")
             self._claim_dll(install, proxy_path, "reshade", only={"reframework", "asi"})
             self._record_copy(source, proxy_path, "reshade", install, allow_backup)
             current_paths = {proxy_path}
@@ -1016,6 +1027,145 @@ class Installer:
         return {Path(item.path).name.casefold(): item.component for item in install.files
                 if Path(item.path).parent == directory}
 
+    @staticmethod
+    def _owner(install: GameInstall, path: Path) -> str | None:
+        return next((item.component for item in install.files if Path(item.path) == path), None)
+
+    def _set_optiscaler_ini(self, install: GameInstall, directory: Path, section: str, key: str, value: str) -> None:
+        """Change one OptiScaler.ini value; its record follows, so removal still recognises the file."""
+        path = directory / optiscaler.INI_NAME
+        item = next((entry for entry in install.files if Path(entry.path) == path), None)
+        if not item or not path.is_file():
+            return
+        tracked = sha256(path) == item.sha256
+        path.write_text(optiscaler.ini_set(path.read_text(encoding="utf-8-sig", errors="replace"), section, key, value),
+                        encoding="utf-8")
+        if tracked:
+            item.sha256 = sha256(path)
+
+    def stage_optiscaler(self, tag: str | None = None) -> tuple[Path, str]:
+        """Download and unpack a release once (cache/optiscaler/<tag>); returns (folder, tag)."""
+        tag = tag or net.github_latest_tag(optiscaler.REPO)
+        if not tag or not re.fullmatch(r"[\w.+-]+", tag):
+            raise InstallError("Couldn't find the latest OptiScaler release")
+        staged = self.cache_dir / "optiscaler" / tag
+        if (staged / ".complete").is_file():
+            return staged, tag
+        html = net.fetch(optiscaler.assets_page(tag), stale_ok=False).decode("utf-8", "replace")
+        url = optiscaler.release_asset(html, tag)
+        if not url:
+            raise InstallError(f"OptiScaler {tag} has no .7z download")
+        shutil.rmtree(staged, ignore_errors=True)
+        partial = staged.with_name(f"{tag}.partial")
+        shutil.rmtree(partial, ignore_errors=True)
+        partial.mkdir(parents=True)
+        try:
+            archive = self._download(url, partial / "OptiScaler.7z")
+            optiscaler.extract(archive, partial / "files")
+            archive.unlink()
+        except ValueError as error:
+            shutil.rmtree(partial, ignore_errors=True)
+            raise InstallError(str(error)) from error
+        (partial / "files" / ".complete").touch()
+        (partial / "files").rename(staged)
+        shutil.rmtree(partial, ignore_errors=True)
+        # Older releases are not needed any more (each is about 300 MB unpacked).
+        for old in staged.parent.iterdir():
+            if old != staged:
+                shutil.rmtree(old, ignore_errors=True)
+        return staged, tag
+
+    def install_optiscaler(
+        self, game: Game, dll_name: str, dlss_inputs: bool = True, allow_backup: bool = False,
+        release: str | None = None, source: Path | None = None, version: str | None = None,
+    ) -> GameInstall:
+        """Install OptiScaler beside the exe as dll_name. source: an unpacked release folder."""
+        if not game.executable:
+            raise InstallError("Select a Windows game executable first")
+        if pe_architecture(game.executable) != 64:
+            raise InstallError("OptiScaler supports 64-bit games only")
+        names = {name.casefold(): name for name in optiscaler.NAMES}
+        if dll_name.casefold() not in names:
+            raise InstallError(f"OptiScaler can't be installed as {dll_name}")
+        dll_name = names[dll_name.casefold()]
+        if source is None:
+            source, tag = self.stage_optiscaler(release)
+            release, version = tag, version or tag
+        main = source / optiscaler.MAIN_DLL
+        if not main.is_file() or not is_pe_file(main) or b"OptiScaler" not in main.read_bytes():
+            raise InstallError("The OptiScaler download doesn't contain OptiScaler.dll")
+        install = self.store.get(game.id) or GameInstall(game.id, game.name, str(game.executable))
+        directory = game.executable.parent
+        destination = directory / dll_name
+        self._claim_dll(install, destination, "optiscaler", only={"reframework", "asi", "luma", "renodx", "limiter"})
+        reshade_here = self._owner(install, destination) == "reshade"
+        reshade_moved = directory / optiscaler.RESHADE_NAME
+        if reshade_here and reshade_moved.exists() and self._owner(install, reshade_moved) != "reshade":
+            raise InstallError(f"{optiscaler.RESHADE_NAME} already exists in the game folder")
+        planned: list[tuple[Path, Path]] = []
+        for relative in optiscaler.payload(source):
+            target = destination if relative == Path(optiscaler.MAIN_DLL) else directory / relative
+            if relative == Path(optiscaler.INI_NAME) and self._owner(install, target) == "optiscaler":
+                continue  # keep the user's settings on update; new keys default to auto anyway
+            planned.append((source / relative, target))
+        for _source, target in planned:
+            if target == destination and reshade_here:
+                continue
+            self._claim_dll(install, target, "optiscaler", only={"reshade", "reframework", "asi", "luma", "renodx"}
+                            if target != destination else set())
+            self._preflight_copy(target, install, allow_backup)
+        if reshade_here:
+            # ReShade moves aside and OptiScaler loads it; a backup of the game's own file stays with the name.
+            item = next(entry for entry in install.files if Path(entry.path) == destination)
+            destination.replace(reshade_moved)
+            item.path = str(reshade_moved)
+            moved_backup, item.backup = item.backup, None
+            install.optiscaler_reshade = dll_name
+        else:
+            moved_backup = None
+        for file_source, target in planned:
+            self._record_copy(file_source, target, "optiscaler", install, allow_backup)
+            if target == destination and moved_backup:
+                next(entry for entry in install.files if Path(entry.path) == destination).backup = moved_backup
+        self._remove_stale_component_files(install, "optiscaler", {target for _source, target in planned}
+                                           | {directory / optiscaler.INI_NAME})
+        if self._owner(install, reshade_moved) == "reshade":
+            self._set_optiscaler_ini(install, directory, "Plugins", "LoadReshade", "true")
+        self._set_optiscaler_ini(install, directory, "Spoofing", "Dxgi", "auto" if dlss_inputs else "false")
+        install.optiscaler_dll = dll_name
+        install.optiscaler_name = f"OptiScaler {version}" if version else "OptiScaler"
+        install.optiscaler_url = optiscaler.LATEST_URL
+        install.optiscaler_release = release
+        install.optiscaler_dlss_inputs = dlss_inputs
+        self.store.save(install)
+        return install
+
+    def set_optiscaler_dlss_inputs(self, game_id: str, enabled: bool) -> None:
+        """Turn OptiScaler's NVIDIA spoofing (DLSS inputs on AMD and Intel) on or off."""
+        install = self.store.get(game_id)
+        if not install or not install.optiscaler_dll:
+            raise InstallError("OptiScaler isn't installed")
+        self._set_optiscaler_ini(install, Path(install.executable).parent, "Spoofing", "Dxgi",
+                                 "auto" if enabled else "false")
+        install.optiscaler_dlss_inputs = enabled
+        self.store.save(install)
+
+    def _release_optiscaler(self, install: GameInstall) -> Path | None:
+        """Before OptiScaler's files go: the DLL ReShade gets back takes over any backup kept for it."""
+        original = install.optiscaler_reshade
+        if not original or not install.executable:
+            return None
+        directory = Path(install.executable).parent
+        reshade = next((entry for entry in install.files if entry.component == "reshade"
+                        and Path(entry.path) == directory / optiscaler.RESHADE_NAME), None)
+        if not reshade:
+            return None
+        holder = next((entry for entry in install.files if entry.component == "optiscaler"
+                       and Path(entry.path) == directory / original), None)
+        if holder and holder.backup:
+            reshade.backup, holder.backup = holder.backup, None
+        return directory / original
+
     def install_asi_loader(
         self, game: Game, dll_name: str, allow_backup: bool = False, release: str | None = None,
         source: Path | None = None, version: str | None = None,
@@ -1112,6 +1262,7 @@ class Installer:
             Path(install.reshade_template_backup).unlink(missing_ok=True)
             install.reshade_template = None
             install.reshade_template_backup = None
+        reshade_return = self._release_optiscaler(install) if component == "optiscaler" else None
         kept: list[ManagedFile] = []
         for item in install.files:
             if (component and item.component != component) or item.component in keep:
@@ -1128,6 +1279,23 @@ class Installer:
                         if restored:
                             kept.append(restored)
         install.files = kept
+        if component in (None, "optiscaler") and "optiscaler" not in keep and install.optiscaler_dll:
+            directory = Path(install.executable).parent
+            for log in optiscaler.LOGS:
+                (directory / log).unlink(missing_ok=True)
+            for folder in optiscaler.FOLDERS:
+                try:
+                    (directory / folder).rmdir()  # only when empty: a user's own files stay
+                except OSError:
+                    pass
+            moved = next((entry for entry in install.files if entry.component == "reshade"
+                          and Path(entry.path) == directory / optiscaler.RESHADE_NAME), None)
+            if moved and reshade_return and not reshade_return.exists():
+                Path(moved.path).replace(reshade_return)
+                moved.path = str(reshade_return)
+            install.optiscaler_dll = install.optiscaler_name = install.optiscaler_url = None
+            install.optiscaler_release = install.optiscaler_reshade = None
+            install.optiscaler_dlss_inputs = True
         if component in (None, "reshade"):
             install.reshade_version = None
             self._remove_vulkan_layer(install)
@@ -1158,13 +1326,13 @@ class Installer:
 
     def remove_component(self, game_id: str, component: str) -> None:
         """Remove one component, cascading ReShade removal through its add-ons."""
-        if component not in {"reshade", "renodx", "luma", "limiter", "reframework", "asi"} and not re.fullmatch(r"shaders:[a-z0-9-]+", component):
+        if component not in {"reshade", "renodx", "luma", "limiter", "reframework", "asi", "optiscaler"} and not re.fullmatch(r"shaders:[a-z0-9-]+", component):
             raise InstallError("Unknown managed component")
         # RenoDX requires ReShade, and ShaderDeck may have omitted Luma's bundled
         # proxy in favor of its managed ReShade proxy. Removing that shared loader
         # therefore removes the dependent add-ons as well.
-        # REFramework and the ASI Loader are separate mod loaders that don't need ReShade, so they stay.
+        # REFramework, the ASI Loader and OptiScaler don't need ReShade, so they stay.
         if component == "reshade":
-            self.uninstall(game_id, None, keep=frozenset({"reframework", "asi"}))
+            self.uninstall(game_id, None, keep=frozenset({"reframework", "asi", "optiscaler"}))
         else:
             self.uninstall(game_id, component)

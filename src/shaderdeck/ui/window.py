@@ -24,7 +24,9 @@ from ..safe_launch import SafeLaunchError, game_process_running, launch_uri
 from ..services import Services
 from ..shaders import PACKS_BY_ID
 from ..updates import artifact_update_state, installed_reshade_target, resolve_luma, resolve_renodx
-from .game_page import GamePage, install_asi, install_limiter, install_reframework, install_reshade_channel
+from .game_page import (
+    GamePage, install_asi, install_limiter, install_optiscaler, install_reframework, install_reshade_channel,
+)
 from .library import Library
 from .mod_browser import ModBrowser
 from .state import CACHE_SECONDS, AppState, PendingUpdate
@@ -458,6 +460,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                     components.append(("reframework", reframework.URL, None))
                 if install.asi_dll and install.asi_url:
                     components.append(("asi", install.asi_url, None))
+                if install.optiscaler_dll and install.optiscaler_url:
+                    components.append(("optiscaler", install.optiscaler_url, None))
                 if install.limiter_id and game.executable:
                     try:
                         limiter = limiter_for(install.limiter_id, nvidia)
@@ -560,6 +564,9 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                         services.installer.install_renodx_setup(update.game, update.mod, proxy, release=update.available)
                     elif update.component == "luma" and isinstance(update.mod, LumaMod):
                         services.installer.install_luma(update.game, update.mod, release=update.available)
+                    elif update.component == "optiscaler" and install.optiscaler_dll:
+                        install_optiscaler(services, state, update.game, install.optiscaler_dll,
+                                           install.optiscaler_dlss_inputs, False, release=update.available)
                     elif update.component == "asi" and install.asi_dll:
                         install_asi(services, state, update.game, install.asi_dll, False, release=update.available)
                     elif update.component == "reframework":

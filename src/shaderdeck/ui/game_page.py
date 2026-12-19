@@ -11,7 +11,7 @@ from ..api_detection import GraphicsApiDetection, detect_graphics_api
 from ..installer import FileConflict, InstallError, pe_architecture
 from ..launchers import LaunchOptionError
 from ..manifest import recommendation_for
-from .. import asi_loader, net, reframework
+from .. import asi_loader, net, optiscaler, reframework
 from ..limiters import Limiter, limiter_for, release_tag
 from ..models import Game, GameInstall, InstallHealth
 from ..rules import GameRules, rules_executable
@@ -27,6 +27,7 @@ from .sections.launch import LaunchGroup
 from .sections.limiter import LimiterRow
 from .sections.reframework import ReFrameworkRow
 from .sections.asi_loader import AsiLoaderRow
+from .sections.optiscaler import OptiScalerRow
 from .sections.maintenance import MaintenanceGroup
 from .sections.reshade import ReShadeRow
 from .sections.shaders import ShaderPacksRow
@@ -45,7 +46,7 @@ API_CHOICES = [
     ("Vulkan (experimental)", VULKAN_PROXY),
 ]
 COMPONENT_NAMES = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "Frame limiter",
-                   "reframework": "REFramework", "asi": "ASI Loader"}
+                   "reframework": "REFramework", "asi": "ASI Loader", "optiscaler": "OptiScaler"}
 
 
 def install_limiter(services, state, game: Game, limiter: Limiter, allow_backup: bool,
@@ -79,6 +80,13 @@ def install_asi(services, state, game: Game, dll_name: str, allow_backup: bool, 
         version = None
     release = release or state.artifact_versions.get(asi_loader.url(bits))
     return services.installer.install_asi_loader(game, dll_name, allow_backup, release, version=version)
+
+
+def install_optiscaler(services, state, game: Game, dll_name: str, dlss_inputs: bool, allow_backup: bool,
+                       release: str | None = None) -> object:
+    """Install OptiScaler (blocking): the release is downloaded and unpacked once, then copied."""
+    release = release or state.artifact_versions.get(optiscaler.LATEST_URL)
+    return services.installer.install_optiscaler(game, dll_name, dlss_inputs, allow_backup, release)
 
 
 def install_reshade_channel(services, state, game: Game, proxy: str, channel: str, allow_backup: bool) -> object:
@@ -162,8 +170,9 @@ class GamePage(Gtk.Box):
         self.shaders_row = ShaderPacksRow(self)
         self.reframework_row = ReFrameworkRow(self)
         self.asi_row = AsiLoaderRow(self)
+        self.optiscaler_row = OptiScalerRow(self)
         for row in (self.reframework_row, self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row,
-                    self.shaders_row, self.asi_row):
+                    self.shaders_row, self.optiscaler_row, self.asi_row):
             self.mods_group.add(row)
         content.append(self.mods_group)
 
@@ -281,6 +290,11 @@ class GamePage(Gtk.Box):
 
     def target_label(self) -> str:
         proxy = self.installed_proxy() or self.selected_proxy()
+        install = self.install
+        if install and self.game and self.game.executable and proxy != VULKAN_PROXY:
+            owners = self.services.installer.dll_owners(install, self.game.executable.parent)
+            if owners.get("reshade64.dll") == "reshade" or owners.get(proxy.casefold()) == "optiscaler":
+                return f"{optiscaler.RESHADE_NAME}, loaded by OptiScaler"
         return "Vulkan layer" if proxy == VULKAN_PROXY else proxy
 
     # -- Selection ------------------------------------------------------------
@@ -391,6 +405,8 @@ class GamePage(Gtk.Box):
             self.window.ensure_artifact_version(reframework.URL, self.game.id, "reframework")
         if install and install.asi_url:
             self.window.ensure_artifact_version(install.asi_url, self.game.id, "asi")
+        if install and install.optiscaler_dll:
+            self.window.ensure_artifact_version(optiscaler.LATEST_URL, self.game.id, "optiscaler")
         limiter_url = self.limiter_url()
         if limiter_url:
             self.window.ensure_artifact_version(limiter_url, self.game.id, "limiter")
@@ -524,7 +540,7 @@ class GamePage(Gtk.Box):
         self.actions.lookup_action("remove-all").set_enabled(bool(install and install.files) and not self.busy and not self.safe_active)
         self._refresh_setup(install)
         for section in (self.reframework_row, self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row,
-                        self.shaders_row, self.asi_row,
+                        self.shaders_row, self.optiscaler_row, self.asi_row,
                         self.launch_group, self.maintenance_group):
             section.refresh()
         self.mods_group.set_sensitive(not self.safe_active)
@@ -586,6 +602,15 @@ class GamePage(Gtk.Box):
                 extra += f" The ASI Loader moves from {self.install.asi_dll} to {asi_target}."
             elif not (self.install and self.install.asi_dll):
                 extra += f" The ASI Loader is installed as {asi_target}."
+        if component.startswith("optiscaler"):
+            target = self._optiscaler_target(component)
+            installed_as = self.install.optiscaler_dll if self.install else None
+            if installed_as and target != installed_as:
+                extra += f" OptiScaler moves from {installed_as} to {target}."
+            elif not installed_as:
+                extra += f" OptiScaler is installed as {target} and adds about 300 MB of files to the game folder."
+            if self.optiscaler_row.notes.get(target or "") == "reshade":
+                extra += " ReShade moves to ReShade64.dll and loads through OptiScaler."
         if needs_reframework_first(self.game, self.install, component):
             extra += " REFramework (dinput8.dll) is installed first: RE Engine games need it before ReShade."
         reshade_comes_along = bool(limiter and not (self.install and self.install.reshade_version))
@@ -607,6 +632,12 @@ class GamePage(Gtk.Box):
                     "Install Anyway", run, destructive=True)
             return
         confirm(self.window, "Install mods for a single-player game?", body, "Install", run)
+
+    def _optiscaler_target(self, component: str) -> str | None:
+        installed = self.install.optiscaler_dll if self.install else None
+        if component == "optiscaler" and installed:
+            return installed
+        return self.optiscaler_row.selected_name()
 
     def _asi_target(self, component: str) -> str | None:
         """The DLL name an ASI Loader action uses: the picked name to rename, else the installed one."""
@@ -643,11 +674,14 @@ class GamePage(Gtk.Box):
             return
         name = limiter.name if limiter else COMPONENT_NAMES.get(component.split(":")[0], component)
         asi_target = self._asi_target(component) if component.startswith("asi") else None
+        optiscaler_target = self._optiscaler_target(component) if component.startswith("optiscaler") else None
+        dlss_inputs = self.optiscaler_row.dlss_inputs()
         label = f"ReShade and {name}" if needs_reshade else name
         reframework_first = needs_reframework_first(game, install, component)
         if reframework_first:
             label = f"REFramework, {label}" if needs_reshade else f"REFramework and {label}"
-        changes_dlls = reframework_first or component == "reframework" or component.startswith("asi")
+        changes_dlls = (reframework_first or component == "reframework" or component.startswith("asi")
+                        or component.startswith("optiscaler"))
         self.set_busy(True, f"Installing {label}…")
 
         def work() -> object:
@@ -657,6 +691,8 @@ class GamePage(Gtk.Box):
                     return result
             if asi_target:
                 return install_asi(self.services, self.state, game, asi_target, allow_backup)
+            if optiscaler_target:
+                return install_optiscaler(self.services, self.state, game, optiscaler_target, dlss_inputs, allow_backup)
             if component == "reshade":
                 return self._install_reshade(game, proxy, channel, allow_backup)
             if limiter:
@@ -738,7 +774,7 @@ class GamePage(Gtk.Box):
                 self.renodx_row.install()
             else:
                 self.window.error("The installed RenoDX add-on is no longer in the catalog, so it can't be repaired automatically.")
-        elif component in ("reframework", "asi"):
+        elif component in ("reframework", "asi", "optiscaler"):
             self.confirm_install(component)
         elif component == "limiter":
             install = self.install
@@ -874,7 +910,7 @@ class GamePage(Gtk.Box):
                 note = f"Files removed, but launch options need attention: {error}"
         self.after_change()
         self.window.toast(note or (f"{COMPONENT_NAMES.get(component or '', 'Mods')} removed" if component else "All mods removed"))
-        if component in ("reframework", "asi"):
+        if component in ("reframework", "asi", "optiscaler"):
             self.sync_launch_options()
 
     # -- Launch -----------------------------------------------------------------

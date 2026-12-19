@@ -22,6 +22,10 @@ def installed_reshade_target(install: GameInstall) -> tuple[str, Path | None]:
         path = Path(item.path)
         if item.component == "reshade" and path.name.casefold() in PROXY_FILENAMES:
             return path.name.casefold(), path.parent
+        if item.component == "reshade" and path.name.casefold() == "reshade64.dll":
+            # Loaded by OptiScaler: the game still needs OptiScaler's name overridden, and a reinstall
+            # under that name is redirected back to ReShade64.dll.
+            return (install.optiscaler_reshade or install.optiscaler_dll or "dxgi.dll").casefold(), path.parent
     return "dxgi.dll", None
 
 

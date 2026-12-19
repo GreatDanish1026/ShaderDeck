@@ -104,6 +104,14 @@ class GameInstall:
     reframework_name: str | None = None
     reframework_url: str | None = None
     reframework_release: str | None = None
+    # OptiScaler, installed as optiscaler_dll. optiscaler_reshade: ReShade's DLL name before OptiScaler
+    # took it (ReShade then loads through OptiScaler as ReShade64.dll).
+    optiscaler_dll: str | None = None
+    optiscaler_name: str | None = None
+    optiscaler_url: str | None = None
+    optiscaler_release: str | None = None
+    optiscaler_dlss_inputs: bool = True
+    optiscaler_reshade: str | None = None
     # Ultimate ASI Loader, installed under asi_dll (e.g. "version.dll").
     asi_dll: str | None = None
     asi_name: str | None = None

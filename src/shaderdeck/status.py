@@ -417,3 +417,31 @@ def asi_name_action(install: GameInstall | None, selected: str | None) -> str | 
     if not install or not install.asi_dll or not selected:
         return None
     return None if selected.casefold() == install.asi_dll.casefold() else "Rename"
+
+
+# -- OptiScaler -------------------------------------------------------------------------------
+def optiscaler_view(
+    game: Game, install: GameInstall | None, health: InstallHealth | None, latest_release: str | None,
+) -> ComponentView:
+    from .optiscaler import SUMMARY
+
+    if install and install.optiscaler_dll:
+        name = install.optiscaler_name or "OptiScaler"
+        if _needs_repair(health, "optiscaler"):
+            return ComponentView("Repair needed", ERROR, name, "Repair", game.is_ready, removable=True)
+        detail = f"{name} · {install.optiscaler_dll}"
+        if install.optiscaler_reshade and install.reshade_version:
+            detail += " · loads ReShade"
+        if artifact_update_available(install, "optiscaler", install.optiscaler_url, latest_release):
+            return ComponentView("New release", ACCENT, detail, "Update", game.is_ready, removable=True)
+        return ComponentView("Installed", SUCCESS, detail, None, False, removable=True)
+    return ComponentView("Optional", NEUTRAL, SUMMARY, "Install", game.is_ready)
+
+
+def optiscaler_name_note(note: str) -> str:
+    """Subtitle for the "Install as" row, from optiscaler.name_choices' note."""
+    return {
+        "recommended": "Recommended for this game",
+        "installed": "Installed under this name",
+        "reshade": "ReShade uses this name: it moves to ReShade64.dll and loads through OptiScaler",
+    }.get(note, "If OptiScaler doesn't load, try another name")

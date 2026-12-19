@@ -35,7 +35,7 @@ RESERVED = {
 }
 PLUGIN_FOLDERS = ("", "scripts", "plugins", "update")
 COMPONENT_NAMES = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "the frame limiter",
-                   "reframework": "REFramework"}
+                   "reframework": "REFramework", "optiscaler": "OptiScaler"}
 
 
 def url(bits: int) -> str:

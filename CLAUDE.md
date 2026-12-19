@@ -44,6 +44,17 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   to `<name>Hooked.dll` (managed, component "asi") and backed up; a mod's own loader copy is just backed up.
   Removal restores both; renaming moves it. RHI's `RESERVED` names (Cyberpunk version/winmm) are refused.
   ReShade's proxy copy refuses DLLs owned by REFramework or the ASI Loader (`_claim_dll(only=...)`).
+- `optiscaler.py` + `Installer.install_optiscaler(game, dll_name, dlss_inputs)`: OptiScaler release `.7z`
+  (asset found on GitHub's `expanded_assets/<tag>` page, no API) unpacked once into
+  `cache/optiscaler/<tag>` with `bsdtar` (Flatpak runtime) or `7z` (host); every file goes beside the exe,
+  `OptiScaler.dll` renamed (dxgi, or winmm for Vulkan). Record `optiscaler_*`; URL is
+  `…/releases/latest`, which `remote_artifact_version` versions by tag. ReShade coexistence: ReShade's DLL
+  moves to `ReShade64.dll` + `[Plugins] LoadReshade=true`; ReShade installs onto an OptiScaler-owned name
+  are redirected there; `installed_reshade_target` maps `ReShade64.dll` back to the original name
+  (`optiscaler_reshade`); removing OptiScaler moves ReShade back (with any backup of the game's own
+  DLL). The user's `OptiScaler.ini` is kept on update. "DLSS inputs" = `[Spoofing] Dxgi=auto|false`
+  (the official `setup_linux.sh` choice). Not yet: nightly builds, OptiPatcher, DLSS DLL staging,
+  FSR4-on-Linux setup, `OptiScaler.asi` via the ASI Loader. Untested in a live game.
 - Extra DLLs: the launchers' `proxy` string may list several DLLs ("dxgi.dll,dinput8.dll" →
   `WINEDLLOVERRIDES="dxgi,dinput8=n,b"`, Lutris one key each). `updates.launch_dlls(install, proxy)` adds
   every managed file named in `SYSTEM_DLL_NAMES`; `GamePage.sync_launch_options()` re-applies managed
@@ -313,7 +324,7 @@ REFramework; the generic per-component record is still open, components still ge
 - REFramework (praydog/REFramework-nightly, `REFramework.zip` → `dinput8.dll`): RHI installs it BEFORE
   ReShade in every RE Engine game (RE2/3/4/7/8, MH Rise/Wilds, DMC5, SF6…). ShaderDeck has no RE Engine
   detection; this is a correctness gap, not just a feature.
-- OptiScaler (optiscaler/OptiScaler; nightly, forks): `dxgi.dll` (Vulkan games: `winmm.dll`) +
+- OptiScaler (core DONE 2026-12-19, see Layout) (optiscaler/OptiScaler; nightly, forks): `dxgi.dll` (Vulkan games: `winmm.dll`) +
   `OptiScaler.ini` + DLSS/nvngx files. Popular on Linux (FSR4 on RDNA4, DLSS→FSR/XeSS). Large:
   RHI's OptiScaler code is ~6,000 lines (staging, ini editor, presets in `optiscaler_presets.json`).
 - Ultimate ASI Loader (DONE 2026-12-19; not yet tried in a live game; loading ReShade as an `.asi` is not
