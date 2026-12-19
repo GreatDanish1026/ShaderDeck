@@ -8,7 +8,7 @@ from gi.repository import Adw, Gtk
 from ...discovery import executable_labels
 from ...models import Game
 from ...status import reshade_view, rule_notes
-from ..widgets import Badge, NotesRow, button, open_file, set_action_button
+from ..widgets import Badge, NotesRow, button, open_file, open_folder, set_action_button
 
 if TYPE_CHECKING:
     from ..game_page import GamePage
@@ -31,9 +31,15 @@ class ReShadeRow(Adw.ExpanderRow):
         self.notes_row = NotesRow()
         self.add_row(self.notes_row)
 
-        self.exe_row = Adw.ComboRow(use_markup=False, title="Game executable")
+        self.exe_row = Adw.ComboRow(use_markup=False, title="Game executable", subtitle_lines=0)
         self.exe_row.connect("notify::selected", self._exe_changed)
         self.add_row(self.exe_row)
+        # Shown instead of the picker when there is nothing to choose (one executable, or ReShade installed).
+        self.exe_info = Adw.ActionRow(use_markup=False, title="Game executable", subtitle_lines=0)
+        self.exe_folder = button("", self._open_exe_folder, icon="folder-open-symbolic", flat=True,
+                                 tooltip="Open the folder")
+        self.exe_info.add_suffix(self.exe_folder)
+        self.add_row(self.exe_info)
 
         self.api_row = Adw.ComboRow(use_markup=False, 
             title="Graphics API", model=Gtk.StringList.new([label for label, _proxy in API_CHOICES]),
@@ -117,6 +123,11 @@ class ReShadeRow(Adw.ExpanderRow):
         if index < len(game.executables):
             self.page.executable_changed(game.executables[index])
 
+    def _open_exe_folder(self) -> None:
+        game = self.page.game
+        if game and game.executable:
+            open_folder(game.executable.parent)
+
     def _api_changed(self, *_: object) -> None:
         if not self._loading and self.page.game:
             self.page.api_changed()
@@ -146,10 +157,21 @@ class ReShadeRow(Adw.ExpanderRow):
         # ReShade stays in its original folder, so the executable is fixed
         # while it is installed; the API target can be switched by reinstalling.
         self.api_row.set_sensitive(game.is_ready)
-        self.exe_row.set_sensitive(not installed and len(game.executables) > 1)
-        self.exe_row.set_subtitle(
-            "Remove ReShade to change the executable" if installed and len(game.executables) > 1 else page.exe_hint
-        )
+        choosable = not installed and len(game.executables) > 1
+        self.exe_row.set_visible(choosable)
+        self.exe_info.set_visible(not choosable)
+        self.exe_row.set_subtitle(page.exe_hint or "ReShade goes in the same folder as this file")
+        self.exe_folder.set_visible(bool(game.executable))
+        if not game.executable:
+            self.exe_info.set_subtitle("No Windows executable found in the game folder")
+        else:
+            if installed and len(game.executables) > 1:
+                reason = "ReShade is installed beside it. To use another executable, remove ReShade first"
+            elif installed:
+                reason = "ReShade is installed beside it"
+            else:
+                reason = page.exe_hint or "The only Windows executable in the game folder"
+            self.exe_info.set_subtitle(f"{executable_path(game)}\n{reason}")
         self.api_row.set_subtitle(page.api_hint or "Choose the API the game renders with")
         if game.executable:
             try:
@@ -211,3 +233,11 @@ class ReShadeRow(Adw.ExpanderRow):
             return
         page.after_change()
         page.window.toast("Restored ReShade.ini from before the template")
+
+
+def executable_path(game: Game) -> str:
+    """The executable relative to the game folder ("bin/x64/Game.exe"), or its full path."""
+    try:
+        return str(game.executable.relative_to(game.install_dir))
+    except (ValueError, AttributeError):
+        return str(game.executable)
