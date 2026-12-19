@@ -342,8 +342,13 @@ class InstallerTests(unittest.TestCase):
         (exe.parent / addon.name).write_bytes(b"someone else's")
         with self.assertRaises(FileConflict) as caught:
             installer._preflight_all([exe.parent / addon.name, ini], installer.store.get(game.id), False)
-        self.assertEqual(caught.exception.conflicts,
-                         [Conflict(exe.parent / addon.name, False), Conflict(ini, True)])
+        # Settings files are backed up without asking, so only the add-on is named.
+        self.assertEqual(caught.exception.conflicts, [Conflict(exe.parent / addon.name, False)])
+        (exe.parent / "other.fx").write_bytes(b"x")
+        with self.assertRaises(FileConflict) as caught:
+            installer._preflight_all([exe.parent / addon.name, ini, exe.parent / "other.fx"],
+                                     installer.store.get(game.id), False)
+        self.assertEqual([c.path.name for c in caught.exception.conflicts], [addon.name, "other.fx"])
         self.assertEqual(installer.edited_files(game.id, "reshade"), [ini])
         self.assertEqual(installer.edited_files(game.id, "renodx"), [])
 
@@ -420,7 +425,7 @@ class InstallerTests(unittest.TestCase):
         installer.remove_component(game.id, "renodx")
         self.assertEqual(engine_ini.read_text(), original_engine)
 
-    def test_ue_extended_conflict_is_reported_before_partial_install(self):
+    def test_ue_extended_backs_up_the_games_engine_ini_without_asking(self):
         prefix = self.root / "prefix"
         exe = _pe(self.root / "game/Project/Binaries/Win64/Project.exe")
         game = Game("steam:ue", "Project", "Steam", self.root / "game", exe, prefix=prefix)
@@ -434,12 +439,27 @@ class InstallerTests(unittest.TestCase):
         addon = self.root / "renodx-ue-extended.addon64"
         addon.write_bytes(b"ue extended")
 
-        with self.assertRaises(FileConflict) as conflict:
-            installer.install_renodx_file(game, RenoDxMod("UE Extended", None), addon)
+        installer.install_renodx_file(game, RenoDxMod("UE Extended", None), addon)
+        self.assertIn("r.Custom=1", engine_ini.read_text())
+        backups = list(engine_ini.parent.glob("Engine.ini.shaderdeck-backup-*"))
+        self.assertEqual(len(backups), 1)
 
-        self.assertEqual(conflict.exception.path, engine_ini)
-        self.assertFalse((exe.parent / addon.name).exists())
-        self.assertNotIn("[renodx]", (exe.parent / "ReShade.ini").read_text())
+        # ReShade rewrites its ini as it runs; a reinstall neither asks nor piles up backups.
+        reshade_ini = exe.parent / "ReShade.ini"
+        reshade_ini.write_text(reshade_ini.read_text() + "\n[OVERLAY]\nKeyOverlay=36\n")
+        installer.install_renodx_file(game, RenoDxMod("UE Extended", None), addon)
+        installer.install_renodx_file(game, RenoDxMod("UE Extended", None), addon)
+        self.assertIn("KeyOverlay=36", reshade_ini.read_text())
+        self.assertLessEqual(len(list(exe.parent.glob("ReShade.ini.shaderdeck-backup-*"))), 1)
+        self.assertEqual(len(list(engine_ini.parent.glob("Engine.ini.shaderdeck-backup-*"))), 1)
+
+        installer.remove_component(game.id, "renodx")
+        self.assertEqual(engine_ini.read_text(), "[SystemSettings]\nr.Custom=1\n")
+        # The edited ReShade.ini goes back to ReShade with its edits, and no snapshot is left behind.
+        self.assertIn("KeyOverlay=36", reshade_ini.read_text())
+        owner = next(item for item in installer.store.get(game.id).files if Path(item.path) == reshade_ini)
+        self.assertEqual(owner.component, "reshade")
+        self.assertEqual(list(exe.parent.glob("ReShade.ini.shaderdeck-backup-*")), [])
 
     def test_named_renodx_mod_does_not_apply_ue_extended_configuration(self):
         exe, game, installer = self._setup()

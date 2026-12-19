@@ -31,6 +31,13 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - `discovery.py`: Steam/Heroic/Lutris providers, one `os.walk` per game (`scan_directory`), parallel.
   Paths go through `.resolve()` because `/home` is a symlink to `/var/home` and install records use the
   resolved form.
+- Conflicts: installs check every file first and raise one `FileConflict(conflicts)` (`Conflict(path, edited)`);
+  `status.conflict_text` words the prompt. `.ini` files (`is_config_file`) never ask: they're backed up
+  silently, and a managed ini keeps its first backup instead of getting a new one on each reinstall.
+  A layered ini (RenoDX over ReShade's ReShade.ini, `previous_component`) is restored from its snapshot
+  only if untouched; once edited (or rewritten with edits merged in) the snapshot is dropped and
+  removal hands the file back to the component underneath as it is.
+  Removal dialogs list edited files left behind (`Installer.edited_files`, `status.leftovers_text`).
 - `installer.py`: installs, checksums, replaced-file backups, removal, UE-Extended settings
   (`UE_RESHade_SETTINGS`, `UE_ENGINE_SETTINGS`), peak nits.
 - `vulkan.py`: Windows Vulkan support: LunarG Khronos `vulkan-1.dll` beside the exe, `ReShade64.json`,

@@ -91,6 +91,12 @@ class FileConflict(InstallError):
         super().__init__(f"{names} would be replaced; back up first")
 
 
+def is_config_file(path: Path) -> bool:
+    """Settings files (ReShade.ini, Engine.ini, OptiScaler.ini…) are backed up without asking:
+    games and mods rewrite them constantly, so a prompt for them would appear on almost every install."""
+    return path.suffix.casefold() == ".ini"
+
+
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
@@ -260,9 +266,21 @@ class Installer:
         backup: Path | None = Path(existing.backup) if existing and existing.backup else None
         previous_component = existing.previous_component if existing else None
         modified = bool(existing and destination.exists() and sha256(destination) != existing.sha256)
+        config = is_config_file(destination)
         if destination.exists() and (not existing or force_layer_backup or modified):
-            if not allow_backup:
+            if not allow_backup and not config:
                 raise FileConflict([Conflict(destination, modified)])
+        if config and existing and modified and not force_layer_backup and existing.previous_component:
+            # A settings file layered over another component's (RenoDX's keys in ReShade.ini), edited since:
+            # the snapshot from before the layer would undo those edits on removal, so it goes, and removal
+            # keeps the file as it is then.
+            if backup:
+                backup.unlink(missing_ok=True)
+            backup = None
+        elif config and existing and modified and not force_layer_backup and backup and backup.exists():
+            # Settings files change all the time (ReShade rewrites its own ini); one backup is enough.
+            pass
+        elif destination.exists() and (not existing or force_layer_backup or modified):
             backup = destination.with_name(f"{destination.name}.shaderdeck-backup-{int(time.time())}")
             shutil.copy2(destination, backup)
             if force_layer_backup and existing and existing.component != component:
@@ -281,8 +299,10 @@ class Installer:
     @staticmethod
     def _preflight_copy(destination: Path, install: GameInstall, allow_backup: bool,
                         found: list[Conflict] | None = None) -> None:
-        """Raise before an install changes anything that needs consent. With `found`, collect instead."""
-        if allow_backup or not destination.exists():
+        """Raise before an install changes anything that needs consent. With `found`, collect instead.
+
+        Settings files never ask: they are backed up without asking (see _record_copy)."""
+        if allow_backup or not destination.exists() or is_config_file(destination):
             return
         existing = next((item for item in install.files if Path(item.path) == destination), None)
         modified = bool(existing and sha256(destination) != existing.sha256)
@@ -977,7 +997,7 @@ class Installer:
                     )
                     if destination.exists() and (
                         not managed or managed.component != "luma" or modified
-                    ) and not allow_backup:
+                    ) and not allow_backup and not is_config_file(destination):
                         found.append(Conflict(destination, modified and managed.component == "luma"))
                         continue
                     extracted = Path(temporary) / "extracted" / relative
@@ -1384,7 +1404,19 @@ class Installer:
                 kept.append(item)
                 continue
             path = Path(item.path)
-            if path.exists() and sha256(path) == item.sha256:
+            previous_stays = bool(item.previous_component) and (
+                (component is not None and item.previous_component != component) or item.previous_component in keep)
+            if path.exists() and item.previous_component and (
+                    sha256(path) != item.sha256 or not (item.backup and Path(item.backup).exists())):
+                # Layered over another component's file (RenoDX's keys in ReShade.ini) and edited since, or
+                # its snapshot was dropped because edits were merged in: the current content stays (the
+                # snapshot would undo the user's settings), it goes back to that component, and the
+                # snapshot, ShaderDeck's own copy, goes.
+                if item.backup:
+                    Path(item.backup).unlink(missing_ok=True)
+                if previous_stays:
+                    kept.append(ManagedFile(str(path), item.previous_component, sha256(path)))
+            elif path.exists() and sha256(path) == item.sha256:
                 path.unlink()
                 if item.backup and Path(item.backup).exists():
                     if component is None and item.previous_component:
