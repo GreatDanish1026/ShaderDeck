@@ -292,3 +292,18 @@ class CoverPlaceholderTests(unittest.TestCase):
         self.assertEqual(cover_initials("™"), "?")
         self.assertEqual(cover_color("Portal 2"), cover_color("portal 2"))
         self.assertTrue(0 <= cover_color("Cyberpunk 2077") < COVER_COLORS)
+
+
+class HiddenNamesTests(unittest.TestCase):
+    def test_note(self):
+        from shaderdeck.status import hidden_names_note
+        self.assertEqual(hidden_names_note([]), "")
+        self.assertEqual(
+            hidden_names_note([("version.dll", "kept free for Cyber Engine Tweaks"),
+                               ("dinput8.dll", "used by REFramework"), ("winmm.dll", "used by REFramework")]),
+            "Not listed: version.dll (kept free for Cyber Engine Tweaks); dinput8.dll and winmm.dll (used by REFramework)")
+
+    def test_optiscaler_hidden_names(self):
+        from shaderdeck import optiscaler
+        owners = {"dxgi.dll": "reshade", "dinput8.dll": "reframework", "winmm.dll": "asi", "version.dll": "optiscaler"}
+        self.assertEqual(optiscaler.hidden_names(owners, "version.dll"), [("winmm.dll", "used by the ASI Loader")])

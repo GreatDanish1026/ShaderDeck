@@ -1075,7 +1075,7 @@ class Installer:
                       if Path(item.path) == destination and item.component != component
                       and (only is None or item.component in only)), None)
         if owner:
-            names = {**asi_loader.COMPONENT_NAMES, "asi": "the ASI Loader"}
+            names = asi_loader.COMPONENT_NAMES
             raise InstallError(f"{destination.name} is already used by {names.get(owner, owner)} in this game")
 
     @staticmethod

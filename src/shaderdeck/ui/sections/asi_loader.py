@@ -6,7 +6,7 @@ from gi.repository import Adw, Gtk
 
 from ... import asi_loader
 from ...installer import pe_architecture
-from ...status import asi_name_action, asi_plugins_text, asi_view
+from ...status import asi_name_action, asi_plugins_text, asi_view, hidden_names_note
 from ..widgets import Badge, button, open_folder, open_uri, set_action_button
 
 if TYPE_CHECKING:
@@ -21,13 +21,14 @@ class AsiLoaderRow(Adw.ExpanderRow):
         self.page = page
         self.names: list[str] = []
         self.notes: dict[str, str] = {}
+        self.hidden = ""
         self.badge = Badge()
         self.action = button("Install", lambda: page.confirm_install("asi"))
         # ExpanderRow packs suffixes from the end, so this shows badge, then button.
         self.add_suffix(self.action)
         self.add_suffix(self.badge)
 
-        self.name_row = Adw.ComboRow(use_markup=False, model=Gtk.StringList())
+        self.name_row = Adw.ComboRow(use_markup=False, model=Gtk.StringList(), subtitle_lines=0)
         self.name_row.set_title("Install as")
         self.name_row.connect("notify::selected", lambda *_: self._update_name_row())
         self.rename = button("Rename", lambda: page.confirm_install("asi:rename"))
@@ -67,10 +68,10 @@ class AsiLoaderRow(Adw.ExpanderRow):
     def _update_name_row(self) -> None:
         name = self.selected_name()
         note = self.notes.get(name or "", "")
-        self.name_row.set_subtitle(
-            "Recommended for most games" if note == "recommended"
-            else "Installed under this name" if note == "installed"
-            else "If plugins don't load, try another name")
+        text = ("Recommended for most games" if note == "recommended"
+                else "Installed under this name" if note == "installed"
+                else "If plugins don't load, try another name")
+        self.name_row.set_subtitle("\n".join(part for part in (text, self.hidden) if part))
         action = asi_name_action(self.page.install, name)
         self.rename.set_visible(action is not None)
         self.rename.set_label(f"Rename to {name}" if action else "Rename")
@@ -84,6 +85,7 @@ class AsiLoaderRow(Adw.ExpanderRow):
         available = [choice for choice in choices if choice.available]
         names = [choice.name for choice in available]
         self.notes = {choice.name: choice.note for choice in available}
+        self.hidden = hidden_names_note([(choice.name, choice.note) for choice in choices if not choice.available])
         if names != self.names:
             previous = self.selected_name()
             self.names = names

@@ -521,3 +521,15 @@ def cover_color(name: str) -> int:
     import zlib
 
     return zlib.crc32(name.casefold().encode()) % COVER_COLORS
+
+
+def hidden_names_note(hidden: list[tuple[str, str]]) -> str:
+    """Why a DLL name picker leaves names out: "Not listed: dinput8.dll (used by REFramework)"."""
+    groups: dict[str, list[str]] = {}
+    for name, why in hidden:
+        groups.setdefault(why, []).append(name)
+    parts = []
+    for why, names in groups.items():
+        listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+        parts.append(f"{listed} ({why})")
+    return "Not listed: " + "; ".join(parts) if parts else ""

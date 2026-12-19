@@ -7,7 +7,7 @@ from gi.repository import Adw, Gtk
 from ... import optiscaler
 from ...installer import pe_architecture
 from ...vulkan import VULKAN_PROXY
-from ...status import optiscaler_name_note, optiscaler_view
+from ...status import hidden_names_note, optiscaler_name_note, optiscaler_view
 from ..widgets import Badge, button, open_uri, run_in_background, set_action_button
 
 if TYPE_CHECKING:
@@ -22,6 +22,7 @@ class OptiScalerRow(Adw.ExpanderRow):
         self.page = page
         self.names: list[str] = []
         self.notes: dict[str, str] = {}
+        self.hidden = ""
         self._syncing = False
         self.badge = Badge()
         self.action = button("Install", lambda: page.confirm_install("optiscaler"))
@@ -29,7 +30,7 @@ class OptiScalerRow(Adw.ExpanderRow):
         self.add_suffix(self.action)
         self.add_suffix(self.badge)
 
-        self.name_row = Adw.ComboRow(use_markup=False, model=Gtk.StringList())
+        self.name_row = Adw.ComboRow(use_markup=False, model=Gtk.StringList(), subtitle_lines=0)
         self.name_row.set_title("Install as")
         self.name_row.connect("notify::selected", lambda *_: self._update_name_row())
         self.rename = button("Rename", lambda: page.confirm_install("optiscaler:rename"))
@@ -91,7 +92,8 @@ class OptiScalerRow(Adw.ExpanderRow):
 
     def _update_name_row(self) -> None:
         name = self.selected_name()
-        self.name_row.set_subtitle(optiscaler_name_note(self.notes.get(name or "", "")))
+        self.name_row.set_subtitle("\n".join(
+            part for part in (optiscaler_name_note(self.notes.get(name or "", "")), self.hidden) if part))
         installed = self.page.install.optiscaler_dll if self.page.install else None
         renaming = bool(installed and name and name.casefold() != installed.casefold())
         self.rename.set_visible(renaming)
@@ -105,6 +107,7 @@ class OptiScalerRow(Adw.ExpanderRow):
         choices = optiscaler.name_choices(owners, install.optiscaler_dll if install else None, vulkan)
         names = [name for name, _note in choices]
         self.notes = dict(choices)
+        self.hidden = hidden_names_note(optiscaler.hidden_names(owners, install.optiscaler_dll if install else None))
         if names != self.names:
             previous = self.selected_name()
             self.names = names

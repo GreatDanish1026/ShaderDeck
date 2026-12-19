@@ -118,6 +118,18 @@ def name_choices(owners: dict[str, str], current: str | None, vulkan: bool) -> l
     return choices
 
 
+def hidden_names(owners: dict[str, str], current: str | None) -> list[tuple[str, str]]:
+    """(name, why) for the names name_choices leaves out: another mod's DLL."""
+    from .asi_loader import COMPONENT_NAMES
+
+    hidden = []
+    for name in NAMES:
+        owner = owners.get(name.casefold())
+        if owner and owner not in ("reshade", "optiscaler") and not (current and name.casefold() == current.casefold()):
+            hidden.append((name, f"used by {COMPONENT_NAMES.get(owner, owner)}"))
+    return hidden
+
+
 def pick_default(choices: list[tuple[str, str]], vulkan: bool) -> str | None:
     names = [name for name, _note in choices]
     for wanted in (next((name for name, note in choices if note == "installed"), None), default_name(vulkan)):
