@@ -64,6 +64,7 @@ CSS = b"""
 .game-row { padding: 9px 10px; border-radius: 10px; }
 .warning-card { padding: 14px; border-radius: 12px; color: #f9c440; background: alpha(#f9c440, .10); }
 .drop-ready { box-shadow: inset 0 0 0 3px @accent_color; }
+.update-dot { color: #57e389; font-size: 18px; }
 """
 
 UPDATE_CACHE_SECONDS = 15 * 60
@@ -98,6 +99,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.current_health: InstallHealth | None = None
         self._health_generation = 0
         self._update_all_busy = False
+        self._games_with_updates: set[str] = set()
+        self._game_update_dots: dict[str, Gtk.Label] = {}
         self.latest_reshade: str | None = None
         self.latest_nightly: NightlyBuild | None = None
         self._reshade_check_started = False
@@ -668,9 +671,12 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             available and not self.safe_mode.active() and not self._update_all_busy
         ))
 
-    def _check_update_all(self) -> None:
+    def _check_update_all(self, interactive: bool = True) -> None:
         if self.safe_mode.active():
-            self._error("Restore the active safe-mode session before updating games.")
+            if interactive:
+                self._error("Restore the active safe-mode session before updating games.")
+            return
+        if self._update_all_busy:
             return
         self._update_all_busy = True
         self.update_all_button.set_sensitive(False)
@@ -767,26 +773,34 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                     self.store.save(install)
             return updates, baselined, notes, manifest, mods, luma_mods, latest_reshade, nightly_build
 
-        self._background(work, self._update_all_checked)
+        self._background(work, lambda value: self._update_all_checked(value, interactive))
 
-    def _update_all_checked(self, value: object) -> None:
+    def _update_all_checked(self, value: object, interactive: bool = True) -> None:
         self._update_all_busy = False
-        self.update_all_button.set_label("Update All")
-        self._refresh_update_all()
         updates, baselined, notes, manifest, mods, luma_mods, latest, nightly = value  # type: ignore[misc]
         self.game_manifest = manifest
         self.mods = mods
         self.luma_mods = luma_mods
         self.latest_reshade = latest
         self.latest_nightly = nightly
+        self._pending_updates = list(updates)
+        self._games_with_updates = {update.game.id for update in updates}
+        self.update_all_button.set_label(
+            f"Update All ({len(updates)})" if updates else "Update All"
+        )
+        self._refresh_update_all()
+        self._refresh_game_update_indicators()
         if not updates:
-            message = "All managed components are current"
-            if baselined:
-                message += f" · recorded {baselined} update baseline{'s' if baselined != 1 else ''}"
-            self._toast(message)
+            if interactive:
+                message = "All managed components are current"
+                if baselined:
+                    message += f" · recorded {baselined} update baseline{'s' if baselined != 1 else ''}"
+                self._toast(message)
             self._refresh_status()
             return
-        self._pending_updates = list(updates)
+        if not interactive:
+            self._refresh_status()
+            return
         lines = [
             f"• {update.game.name}: {'ReShade' if update.component == 'reshade' else update.component.title()}"
             for update in updates[:10]
@@ -861,6 +875,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.current_health = None
         self._refresh_status()
         self._verify_current()
+        self._check_update_all(interactive=False)
         if not failures:
             self._toast(f"Updated {len(completed)} managed component{'s' if len(completed) != 1 else ''}")
             return
@@ -924,10 +939,14 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.library_label.set_label(f"{len(self.games)} installed games")
         self._fill_game_list()
         self._refresh_update_all()
+        managed = self.store.all()
+        if any(game.id in managed and game.is_ready for game in self.games):
+            self._check_update_all(interactive=False)
 
     def _fill_game_list(self) -> None:
         while row := self.game_list.get_row_at_index(0):
             self.game_list.remove(row)
+        self._game_update_dots = {}
         query = self.search.get_text().casefold().strip()
         for game in self.games:
             if query and query not in game.name.casefold():
@@ -940,19 +959,37 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             outer.append(cover)
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
             box.add_css_class("game-row")
-            name = Gtk.Label(label=game.name, xalign=0, ellipsize=3)
+            title = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            name = Gtk.Label(label=game.name, xalign=0, ellipsize=3, hexpand=True)
             name.add_css_class("heading")
+            title.append(name)
+            update_dot = Gtk.Label(
+                label="●", visible=game.id in self._games_with_updates,
+                tooltip_text="A managed component update is available",
+            )
+            update_dot.add_css_class("update-dot")
+            title.append(update_dot)
+            self._game_update_dots[game.id] = update_dot
             readiness = "Ready" if game.is_ready else "Native Linux" if game.native_linux else "Choose executable"
             meta = Gtk.Label(label=f"{game.store}  ·  {readiness}", xalign=0)
             meta.add_css_class("muted")
             meta.add_css_class("caption")
-            box.append(name)
+            box.append(title)
             box.append(meta)
             outer.append(box)
             row.set_child(outer)
             self.game_list.append(row)
             if game.cover_url:
                 self._load_artwork(game.cover_url, cover)
+
+    def _refresh_game_update_indicators(self) -> None:
+        for game_id, dot in self._game_update_dots.items():
+            dot.set_visible(game_id in self._games_with_updates)
+        count = len(self._games_with_updates)
+        self.library_label.set_label(
+            f"{len(self.games)} installed games"
+            + (f" · {count} update{'s' if count != 1 else ''}" if count else "")
+        )
 
     def _filter_games(self, *_: object) -> None:
         self._fill_game_list()
@@ -2049,6 +2086,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             self.current_health = None
             self._refresh_status()
             self._verify_current()
+            self._check_update_all(interactive=False)
             self._toast(f"Restored {value.files} managed files")
 
         self._background(lambda: self.backups.restore(game, source), done)
@@ -2191,6 +2229,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             self._refresh_status()
             self._refresh_launch_options()
             self._verify_current()
+            self._check_update_all(interactive=False)
             self._toast(launch_warning or ("ReShade and RenoDX installed" if needs_reshade else f"{component.title()} installed"))
 
         def run() -> None:
@@ -2277,6 +2316,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self._refresh_status()
         self._refresh_launch_options()
         self._verify_current()
+        self._check_update_all(interactive=False)
         self._toast(
             f"{component.title()} removed"
             if not launch_error else f"Files removed, but Steam options need attention: {launch_error}"
@@ -2297,6 +2337,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             self._refresh_status()
             self._refresh_launch_options()
             self._verify_current()
+            self._check_update_all(interactive=False)
             self._toast("Managed files removed")
 
     def _renodx_clicked(self, *_: object) -> None:

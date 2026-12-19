@@ -37,6 +37,7 @@ The application is designed for Bazzite and other gaming-focused Linux distribut
 - Applies RenoDX peak-brightness settings while treating live INI configuration as mutable and retaining strict verification for binaries.
 - Provides a recoverable safe-launch mode that temporarily disables managed mod binaries for Steam and Lutris games, then restores them after exit.
 - Checks every managed game for ReShade, RenoDX, and Luma updates from one guarded Update All workflow.
+- Scans managed games in the background and marks library entries with a green dot when a confirmed component update is available, with game and component counts visible before running Update All.
 - Removes only unchanged files that ShaderDeck installed, then restores its backups.
 - Removes RenoDX or Luma independently; removing the shared ReShade loader safely cascades through dependent managed add-ons.
 
