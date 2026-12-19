@@ -40,6 +40,7 @@ from .manifest import (
     match_manifest_renodx, recommendation_for,
 )
 from .models import Game, InstallHealth, LumaMod, RenoDxMod
+from .mod_browser import CatalogEntry, catalog_entries, filter_catalog
 from .safe_launch import SafeLaunchError, SafeModeManager, game_process_running, launch_uri
 from .reshade_channels import NightlyBuild, ReShadeChannelService
 from .updates import (
@@ -112,6 +113,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self._api_user_changed = False
         self._channel_programmatic = False
         self._api_detection_generation = 0
+        self.mod_browser: Adw.Window | None = None
         self.store = InstallStore(data_dir() / "installs.json")
         self.installer = Installer(cache_dir(), self.store)
         self.catalog = CatalogService(cache_dir())
@@ -147,6 +149,10 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.update_all_button.set_tooltip_text("Check every ShaderDeck-managed game for updates")
         self.update_all_button.connect("clicked", lambda *_: self._check_update_all())
         header.pack_end(self.update_all_button)
+        browse = Gtk.Button(label="Browse Mods")
+        browse.set_tooltip_text("Search all available RenoDX and Luma catalog entries")
+        browse.connect("clicked", lambda *_: self._show_mod_browser())
+        header.pack_end(browse)
         toolbar.add_top_bar(header)
 
         paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, position=320, shrink_start_child=False)
@@ -161,6 +167,140 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         drop_target.connect("leave", self._drag_leave)
         drop_target.connect("drop", self._files_dropped)
         self.add_controller(drop_target)
+
+    def _show_mod_browser(self) -> None:
+        if self.mod_browser:
+            self.mod_browser.present()
+            return
+        window = Adw.Window(title="Available Mods", transient_for=self, modal=True)
+        window.set_default_size(720, 620)
+        window.connect("close-request", self._mod_browser_closed)
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        header.set_title_widget(Gtk.Label(label="Available Mods", css_classes=["heading"]))
+        toolbar.add_top_bar(header)
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        content.set_margin_top(12)
+        content.set_margin_bottom(18)
+        content.set_margin_start(18)
+        content.set_margin_end(18)
+        filters = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.browser_search = Gtk.SearchEntry(placeholder_text="Search games, authors, or status", hexpand=True)
+        self.browser_search.connect("search-changed", lambda *_: self._refresh_mod_browser())
+        filters.append(self.browser_search)
+        self.browser_kind = Gtk.DropDown.new_from_strings(["All", "RenoDX", "Luma"])
+        self.browser_kind.connect("notify::selected", lambda *_: self._refresh_mod_browser())
+        filters.append(self.browser_kind)
+        content.append(filters)
+        self.browser_count = Gtk.Label(xalign=0)
+        self.browser_count.add_css_class("muted")
+        content.append(self.browser_count)
+        scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.browser_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.browser_list.add_css_class("boxed-list")
+        scroll.set_child(self.browser_list)
+        content.append(scroll)
+        toolbar.set_content(content)
+        window.set_content(toolbar)
+        self.mod_browser = window
+        self._refresh_mod_browser()
+        self._ensure_catalogs()
+        window.present()
+
+    def _mod_browser_closed(self, *_: object) -> bool:
+        self.mod_browser = None
+        return False
+
+    def _refresh_mod_browser(self) -> None:
+        if not self.mod_browser:
+            return
+        while row := self.browser_list.get_row_at_index(0):
+            self.browser_list.remove(row)
+        kinds = ("All", "RenoDX", "Luma")
+        selected = self.browser_kind.get_selected()
+        kind = kinds[selected] if selected < len(kinds) else "All"
+        entries = filter_catalog(
+            catalog_entries(self.mods, self.luma_mods), self.browser_search.get_text(), kind,
+        )
+        total = len(self.mods) + len(self.luma_mods)
+        self.browser_count.set_label(
+            f"{len(entries)} of {total} available mods"
+            if total else "Catalogs are still loading or unavailable"
+        )
+        if not entries:
+            empty = Gtk.ListBoxRow(selectable=False, activatable=False)
+            empty.set_child(Gtk.Label(
+                label="No mods match this search.", margin_top=24, margin_bottom=24,
+            ))
+            self.browser_list.append(empty)
+            return
+        for entry in entries:
+            self.browser_list.append(self._mod_browser_row(entry))
+
+    def _mod_browser_row(self, entry: CatalogEntry) -> Gtk.ListBoxRow:
+        row = Gtk.ListBoxRow(selectable=False, activatable=False)
+        outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        outer.set_margin_top(10)
+        outer.set_margin_bottom(10)
+        outer.set_margin_start(12)
+        outer.set_margin_end(12)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
+        title = Gtk.Label(label=entry.name, xalign=0, wrap=True)
+        title.add_css_class("heading")
+        text.append(title)
+        quality = entry.status.replace("-", " ").title() if entry.status else "Unknown"
+        creator = f"  ·  {entry.creator}" if entry.creator else ""
+        detail = Gtk.Label(label=f"{entry.kind}  ·  {quality}{creator}", xalign=0, wrap=True)
+        detail.add_css_class("muted")
+        text.append(detail)
+        if entry.notes:
+            notes = Gtk.Label(label=entry.notes, xalign=0, wrap=True)
+            notes.add_css_class("caption")
+            notes.add_css_class("muted")
+            text.append(notes)
+        outer.append(text)
+        if entry.source_url:
+            source = Gtk.Button(label="Source", valign=Gtk.Align.CENTER)
+            source.connect("clicked", lambda _button, url=entry.source_url: webbrowser.open(url))
+            outer.append(source)
+        if self._browser_entry_matches_current(entry):
+            component_button = (
+                self.install_renodx_button if entry.kind == "RenoDX" else self.install_luma_button
+            )
+            install = Gtk.Button(
+                label=component_button.get_label() or "Install",
+                valign=Gtk.Align.CENTER,
+                sensitive=component_button.get_sensitive(),
+            )
+            install.add_css_class("suggested-action")
+            install.connect("clicked", lambda _button, value=entry: self._install_browser_entry(value))
+            outer.append(install)
+        row.set_child(outer)
+        return row
+
+    def _browser_entry_matches_current(self, entry: CatalogEntry) -> bool:
+        if not self.current or not self.current.is_ready or self.safe_mode.active():
+            return False
+        if entry.kind == "RenoDX":
+            return bool(
+                self.current_mod and self.current_mod.name == entry.name
+                and (self.current_mod.url or self.current_mod.source_url)
+            )
+        return bool(
+            self.current_luma and self.current_luma.name == entry.name and self.current_luma.url
+        )
+
+    def _install_browser_entry(self, entry: CatalogEntry) -> None:
+        if not self._browser_entry_matches_current(entry):
+            self._error("This catalog entry is not the current game's matched mod.")
+            return
+        if self.mod_browser:
+            self.mod_browser.close()
+        if entry.kind == "RenoDX":
+            self._renodx_clicked()
+        else:
+            self._confirm_install("luma")
 
     def _drag_enter(self, *_: object) -> Gdk.DragAction:
         self.toasts.add_css_class("drop-ready")
@@ -1284,12 +1424,14 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self._catalog_checked_at = time.monotonic()
         self.mods = list(value)  # type: ignore[arg-type]
         self._match_current()
+        self._refresh_mod_browser()
 
     def _luma_catalog_loaded(self, value: object) -> None:
         self._luma_catalog_loading = False
         self._luma_catalog_checked_at = time.monotonic()
         self.luma_mods = list(value)  # type: ignore[arg-type]
         self._match_luma_current()
+        self._refresh_mod_browser()
 
     def _manifest_loaded(self, value: object) -> None:
         if not isinstance(value, GameManifest):

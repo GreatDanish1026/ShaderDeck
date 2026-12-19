@@ -28,6 +28,7 @@ The application is designed for Bazzite and other gaming-focused Linux distribut
 - Installs direct `.addon32` and `.addon64` downloads. Nexus- or Discord-only entries open the correct source and accept the authenticated file through a tracked local-install flow.
 - Installs ReShade automatically when a selected RenoDX add-on requires it, including the authenticated local-file flow.
 - Reads and matches the Luma Framework catalog in a separate section, merges it with the latest release assets, and safely installs supported ZIP packages.
+- Provides a searchable combined RenoDX and Luma browser with catalog status, authors, notes, source links, and guarded installation for the currently matched game.
 - Disables installed component actions and checks ReShade versions, refreshed catalogs, and remote RenoDX/Luma artifact fingerprints for available updates when a game is selected.
 - Detects stale Luma wiki links and sends the user to the release/source page instead of offering a broken install.
 - Tracks checksums for every managed file. Existing DLLs require confirmation and are backed up before replacement.
@@ -95,6 +96,7 @@ Install state is stored in `$XDG_DATA_HOME/shaderdeck/installs.json`, launch-opt
 - `src/shaderdeck/reshade_channels.py` — Stable/Nightly channel discovery and verified Nightly artifacts
 - `src/shaderdeck/ini_templates.py` — validated reusable ReShade INI template library
 - `src/shaderdeck/drop_imports.py` — safe drag-and-drop file classification
+- `src/shaderdeck/mod_browser.py` — combined catalog entries and searching
 - `src/shaderdeck/safe_launch.py` — transactional mod disabling, launcher targets, and recovery
 - `src/shaderdeck/updates.py` — shared update matching and installed-target preservation
 - `src/shaderdeck/app.py` — GTK/libadwaita interface
