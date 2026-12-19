@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "generated_at": "2026-12-18T00:00:00Z",
+  "games": [
+    {
+      "id": "bioshock-legacy",
+      "names": ["BioShock: Legacy Edition"],
+      "stores": {"steam": ["409710"]},
+      "executable": "Build/Final/BioshockHD.exe",
+      "graphics_api": "dx11",
+      "reshade_proxy": "dxgi.dll",
+      "luma": {"catalog_name": "BioShock"}
+    },
+    {
+      "id": "bioshock-2-legacy",
+      "names": ["BioShock 2: Legacy Edition"],
+      "stores": {"steam": ["409720"]},
+      "executable": "Build/Final/Bioshock2HD.exe",
+      "graphics_api": "dx11",
+      "reshade_proxy": "dxgi.dll",
+      "luma": {"catalog_name": "BioShock 2"}
+    },
+    {
+      "id": "bioshock-infinite-legacy",
+      "names": ["BioShock Infinite: Legacy Edition"],
+      "stores": {"steam": ["8870"]},
+      "executable": "Binaries/Win32/BioShockInfinite.exe",
+      "graphics_api": "dx11",
+      "reshade_proxy": "dxgi.dll",
+      "luma": {"catalog_name": "BioShock Infinite"}
+    },
+    {
+      "id": "red-dead-redemption",
+      "names": ["Red Dead Redemption"],
+      "stores": {},
+      "renodx": {"catalog_name": "Red Dead Redemption"}
+    }
+  ]
+}

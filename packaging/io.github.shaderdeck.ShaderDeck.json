@@ -1,0 +1,29 @@
+{
+  "app-id": "io.github.shaderdeck.ShaderDeck",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "49",
+  "sdk": "org.gnome.Sdk",
+  "command": "shaderdeck",
+  "finish-args": [
+    "--share=network",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--device=dri",
+    "--filesystem=home",
+    "--filesystem=/run/media",
+    "--filesystem=/mnt"
+  ],
+  "modules": [
+    {
+      "name": "shaderdeck",
+      "buildsystem": "simple",
+      "build-commands": [
+        "pip3 install --no-deps --no-build-isolation --prefix=/app .",
+        "install -Dm644 data/io.github.shaderdeck.ShaderDeck.desktop /app/share/applications/io.github.shaderdeck.ShaderDeck.desktop",
+        "install -Dm644 data/io.github.shaderdeck.ShaderDeck.metainfo.xml /app/share/metainfo/io.github.shaderdeck.ShaderDeck.metainfo.xml",
+        "install -Dm644 data/io.github.shaderdeck.ShaderDeck.svg /app/share/icons/hicolor/scalable/apps/io.github.shaderdeck.ShaderDeck.svg"
+      ],
+      "sources": [{ "type": "dir", "path": ".." }]
+    }
+  ]
+}

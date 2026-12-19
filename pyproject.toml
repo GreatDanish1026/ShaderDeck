@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shaderdeck"
+version = "0.2.0"
+description = "A native ReShade and RenoDX manager for Linux gaming"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "GPL-3.0-or-later" }
+authors = [{ name = "ShaderDeck contributors" }]
+dependencies = []
+
+[project.scripts]
+shaderdeck = "shaderdeck.app:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"shaderdeck.resources" = ["*.json"]

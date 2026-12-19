@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=ShaderDeck
+Comment=Install and manage ReShade and RenoDX for Linux games
+Exec=shaderdeck
+Icon=io.github.shaderdeck.ShaderDeck
+Terminal=false
+Type=Application
+Categories=Game;Utility;
+Keywords=ReShade;RenoDX;HDR;Steam;Proton;
+StartupNotify=true
+

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.shaderdeck.ShaderDeck</id>
+  <name>ShaderDeck</name>
+  <summary>Manage ReShade and RenoDX for games on Linux</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>ShaderDeck discovers Windows games installed on Linux and provides safe, reversible ReShade and RenoDX installation.</p>
+  </description>
+  <launchable type="desktop-id">io.github.shaderdeck.ShaderDeck.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+</component>
+
