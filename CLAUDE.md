@@ -12,7 +12,8 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - Flatpak (GNOME 50 runtime; SDK and org.flatpak.Builder installed in the user scope):
   `flatpak run org.flatpak.Builder --user --install --force-clean --disable-rofiles-fuse build-dir packaging/io.github.shaderdeck.ShaderDeck.json`
   then `flatpak run io.github.shaderdeck.ShaderDeck`.
-- Work happens on branch `ux-overhaul` (not pushed). Commit or push only when the owner asks.
+- Work happens on branch `ux-overhaul` (pushed to the private GitHub repo; `main` is behind). Commit or push
+  only when the owner asks.
 - Never write to the owner's real game folders, prefixes or launcher configs while testing: use a temporary
   `XDG_DATA_HOME`/`XDG_CACHE_HOME` and a synthetic game (fake PE `.exe` under a temp dir).
 - `tools/sandbox.py [--flatpak] [--reset] [--checklist]`: the owner's manual test bed. Runs the app with
@@ -111,9 +112,10 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 
 ## Remote rules service (RHI Tier 1, finished and committed 2026-12-19 on `ux-overhaul`)
 
-RHI "Tier 1" (see the RHI review below), built as one rules service. 188 tests pass. Next suggested work
-(owner's choice): ReLimiter + Display Commander, then the extra-DLL groundwork with REFramework first
-(see the gap survey at the end).
+RHI "Tier 1" (see the RHI review below), built as one rules service. Since then (all on `ux-overhaul`):
+ReLimiter + Display Commander, REFramework and multi-DLL overrides, the ASI Loader, OptiScaler core, the
+sandbox, and the full UX audit (grouping, confirmations/progress, covers, launch text, peak nits, pickers,
+executable row, sidebar names, conflict prompts, silent ini backups).
 
 Done (backend):
 - `net.py`: `fetch`/`fetch_json`/`request` with a persistent ETag cache (`$XDG_CACHE_HOME/shaderdeck/http/`),
