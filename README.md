@@ -1,45 +1,21 @@
 # ShaderDeck
 
-ShaderDeck is a native Linux game-mod manager focused on one simple flow: choose an installed Windows game, install the latest full-add-on build of ReShade, and install a matching RenoDX add-on when one exists.
+ShaderDeck is a native Linux mod manager for HDR and post-processing in Windows games: pick a game and it installs ReShade, the matching RenoDX or Luma mod, shader packs and the launch options they need.
 
 The application is designed for Bazzite and other gaming-focused Linux distributions. Its GTK 4/libadwaita interface follows the desktop theme and does not need an embedded browser runtime.
 
-## What works in this MVP
+## Features
 
-- Finds installed Steam games in native and Flatpak Steam layouts, including additional Steam library folders.
-- Excludes Proton builds, Steam Linux Runtime entries, anti-cheat runtimes, and Steam redistributables from the game list.
-- Finds Epic, GOG, and Amazon games installed through Heroic, plus Windows games registered in Lutris.
-- Distinguishes native Linux Steam builds and launcher-only Lutris shortcuts from installable Windows game targets, excluding Wine system utilities from executable selection.
-- Lets you add any Windows game executable manually.
-- Shows portrait cover artwork from Steam, Heroic, and Lutris in the library and game header, preferring Steam's local cache and custom grid art.
-- Ranks likely game executables and favors Unreal Engine `Win64-Shipping` targets over launchers and crash reporters.
-- Detects common Unreal Engine 4/5 layouts and offers the generic UE Extended RenoDX add-on when no named RenoDX match exists.
-- Downloads the latest official ReShade full-add-on package and selects its 32-bit or 64-bit DLL from the game's PE header.
-- Supports per-game Stable and Nightly ReShade channels; Nightly follows successful upstream builds and verifies published artifact digests when available.
-- Imports reusable ReShade INI templates, merges only their declared settings, preserves unrelated game configuration, and can restore the exact pre-template file.
-- Accepts drag-and-drop INI templates, contextual RenoDX add-on/ZIP packages, and Windows game executables with a clear highlighted drop target.
-- Supports DX9, DX10, DX11, DX12, and OpenGL proxy DLL names.
-- Reads the current RenoDX mod wiki, caches it for offline use, and matches it to installed game names.
-- Loads a strict, schema-versioned game manifest for curated store IDs, title aliases, component mappings, and optional SHA-256 checksums. A validated remote revision is cached while the bundled manifest remains the offline fallback.
-- Applies curated executable, graphics API, and ReShade proxy recommendations while keeping every choice overridable for unusual installations.
-- Detects DirectX 9/10/11/12, OpenGL, and Vulkan evidence in the selected executable and nearby engine DLLs. It selects a ReShade proxy only when the result is confident, while curated rules remain authoritative and manual overrides remain available.
-- Configures Steam Proton `WINEDLLOVERRIDES`, `PROTON_ENABLE_WAYLAND=1`, and `PROTON_ENABLE_HDR=1` launch options on demand, preserves existing arguments, and updates managed settings when requirements change.
-- Backs up Steam's `localconfig.vdf`, records the exact previous value for restoration, and refuses to overwrite launch options changed outside ShaderDeck.
-- Installs direct `.addon32` and `.addon64` downloads. Nexus- or Discord-only entries open the correct source and accept the authenticated file through a tracked local-install flow.
-- Installs ReShade automatically when a selected RenoDX add-on requires it, including the authenticated local-file flow.
-- Reads and matches the Luma Framework catalog in a separate section, merges it with the latest release assets, and safely installs supported ZIP packages.
-- Provides a searchable combined RenoDX and Luma browser with catalog status, authors, notes, source links, and guarded installation for the currently matched game.
-- Exports portable per-game `.shaderdeck.zip` backups containing managed files and component metadata, validates every archived payload on restore, and preserves modified destination files in timestamped backups.
-- Disables installed component actions and checks ReShade versions, refreshed catalogs, and remote RenoDX/Luma artifact fingerprints for available updates when a game is selected.
-- Detects stale Luma wiki links and sends the user to the release/source page instead of offering a broken install.
-- Tracks checksums for every managed file. Existing DLLs require confirmation and are backed up before replacement.
-- Verifies managed files on game selection, identifies missing or modified files, and enables repair only for affected components.
-- Applies RenoDX peak-brightness settings while treating live INI configuration as mutable and retaining strict verification for binaries.
-- Provides a recoverable safe-launch mode that temporarily disables managed mod binaries for Steam and Lutris games, then restores them after exit.
-- Checks every managed game for ReShade, RenoDX, and Luma updates from one guarded Update All workflow.
-- Scans managed games in the background and marks library entries with a green dot when a confirmed component update is available, with game and component counts visible before running Update All.
-- Removes only unchanged files that ShaderDeck installed, then restores its backups.
-- Removes RenoDX or Luma independently; removing the shared ReShade loader safely cascades through dependent managed add-ons.
+- **One-step HDR setup.** For an unmodded game, one button installs the latest full-add-on ReShade, the matching RenoDX add-on (or a generic Unreal, Unity or Source engine add-on) and the launcher's launch options.
+- **Game discovery** for Steam (native and Flatpak, every library folder), Heroic (Epic, GOG, Amazon) and Lutris (native and Flatpak), plus any Windows `.exe` you add. A full scan takes well under a second.
+- **ReShade** Stable or Nightly, 32- or 64-bit from the executable's PE header, as `dxgi`, `d3d11`, `d3d10`, `d3d9` or `opengl32`. The graphics API is detected from the executable and engine DLLs, and curated rules can override it.
+- **Vulkan (experimental).** Windows Vulkan games get ReShade as a Vulkan layer: the official Khronos loader beside the game, the layer manifest, and an implicit-layer entry in the Wine prefix registry. The registry is edited as text, so Wine is never run against a Proton prefix.
+- **RenoDX and Luma** matched from their live catalogs and a curated, schema-validated game manifest. Add-ons hosted on Nexus Mods or Discord open in your browser, and ShaderDeck spots the finished download in your Downloads folder and offers to install it.
+- **Shader packs.** Fourteen curated collections, including the Lilium and Simple HDR packs, install into per-pack folders beside ReShade and update from their repositories. Only the official repository provides the shared `ReShade.fxh` headers.
+- **Launch options** for Steam, Heroic and Lutris: the DLL override plus `PROTON_ENABLE_WAYLAND=1` and `PROTON_ENABLE_HDR=1`, keeping your existing options. Steam rewrites its config when it exits, so ShaderDeck offers to close Steam first and lets you re-apply options Steam reverted.
+- **Safety.** Every managed file is checksummed, replaced files are backed up and restored, and modified files are never deleted. Launcher settings changed outside ShaderDeck are left untouched.
+- **Maintenance.** Verify and repair, portable `.shaderdeck.zip` backups, reusable ReShade INI templates, RenoDX peak brightness, launching a game without mods, and a guarded Update All across every managed game.
+- **Drag and drop** for INI templates, RenoDX add-ons, backups and game executables.
 
 ## Run from the source tree
 
@@ -70,7 +46,15 @@ python3 -m pip install --user -e .
 shaderdeck
 ```
 
-The Flatpak manifest in `packaging/io.github.shaderdeck.ShaderDeck.json` is the next packaging target. It grants access to the home directory and common removable-drive mount points because a mod manager must write into game folders.
+## Build the Flatpak
+
+```bash
+flatpak install --user flathub org.gnome.Sdk//50 org.flatpak.Builder
+flatpak run org.flatpak.Builder --user --install --force-clean build-dir packaging/io.github.shaderdeck.ShaderDeck.json
+flatpak run io.github.shaderdeck.ShaderDeck
+```
+
+The sandbox can write to your home folder and removable drives, because a mod manager has to write into game folders. It also gets the Flatpak Steam, Heroic and Lutris data folders, which `--filesystem=home` does not include, and `org.freedesktop.Flatpak` so it can see running games and close Steam on the host. On first run it copies existing records from `~/.local/share/shaderdeck`.
 
 ## Safety model
 
@@ -82,30 +66,26 @@ Portable backups contain only ShaderDeck-managed files beneath the selected game
 
 ## Current limitations
 
-- Unlisted games with insufficient or ambiguous renderer evidence still require the user to verify the graphics API. DX10/11/12 via `dxgi.dll` remains the fallback; Windows Vulkan is detected but its separate ReShade layer setup is not automated yet.
-- Native Linux Vulkan games are listed only when a Windows executable is present; global Vulkan-layer installation is intentionally not implemented in this first release.
-- Bottles discovery still needs a dedicated provider. Its games can already be added manually.
-- Automatic launch-option management currently supports native and Flatpak Steam. Heroic and Lutris use different configuration formats and remain manual for now.
-- RenoDX catalog entries hosted only on Nexus Mods or Discord open their source page because those services require an authenticated/manual download flow.
-- Shader-pack management is planned after the install pipeline has received more real-world testing.
+- Vulkan support is experimental and needs the game's Wine prefix to exist (launch the game once first).
+- Games with ambiguous renderer evidence still need the graphics API checked by hand.
+- Native Linux games can't use Windows ReShade.
+- Bottles discovery isn't implemented; add those games with their executable.
+- Heroic and Lutris must have saved settings for a game (open its settings once) before launch options can be managed.
 
 ## Project layout
 
-- `src/shaderdeck/discovery.py` — game libraries and executable selection
-- `src/shaderdeck/catalog.py` — RenoDX catalog parsing and matching
-- `src/shaderdeck/manifest.py` — validated curated game rules and remote cache
-- `src/shaderdeck/api_detection.py` — conservative executable and engine-module renderer detection
-- `src/shaderdeck/installer.py` — downloads, backups, installs, and removal
-- `src/shaderdeck/launch_options.py` — safe Steam Proton launch-option editing and restoration
-- `src/shaderdeck/reshade_channels.py` — Stable/Nightly channel discovery and verified Nightly artifacts
-- `src/shaderdeck/ini_templates.py` — validated reusable ReShade INI template library
-- `src/shaderdeck/drop_imports.py` — safe drag-and-drop file classification
-- `src/shaderdeck/mod_browser.py` — combined catalog entries and searching
-- `src/shaderdeck/backups.py` — validated portable game export and restoration
-- `src/shaderdeck/safe_launch.py` — transactional mod disabling, launcher targets, and recovery
-- `src/shaderdeck/updates.py` — shared update matching and installed-target preservation
-- `src/shaderdeck/app.py` — GTK/libadwaita interface
-- `tests/` — catalog, discovery, PE detection, and file-safety tests
+- `src/shaderdeck/discovery.py`: game libraries, single-pass directory scans and executable ranking
+- `src/shaderdeck/installer.py`: downloads, installs, verification, backups of replaced files and removal
+- `src/shaderdeck/vulkan.py`: Khronos loader download and prefix registry layer entries
+- `src/shaderdeck/shaders.py`: curated shader packs and per-pack installs
+- `src/shaderdeck/launchers/`: Steam (VDF), Heroic (JSON) and Lutris (YAML) launch options
+- `src/shaderdeck/status.py`: what each component shows, computed without GTK
+- `src/shaderdeck/downloads.py`: recognizing add-ons downloaded from Nexus Mods or Discord
+- `src/shaderdeck/catalog.py`, `manifest.py`, `api_detection.py`, `updates.py`: matching, curated rules, renderer detection and updates
+- `src/shaderdeck/backups.py`, `safe_launch.py`, `ini_templates.py`, `drop_imports.py`: maintenance features
+- `src/shaderdeck/host.py`: host processes and commands, also from inside Flatpak
+- `src/shaderdeck/ui/`: GTK 4 / libadwaita interface (window, library, game page, one module per section)
+- `tests/`: unit tests that need only the standard library (PyYAML for Lutris tests)
 
 ## Data sources
 

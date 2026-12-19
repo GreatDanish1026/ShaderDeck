@@ -11,3 +11,9 @@ sources/
 .agents/
 .codex/
 .shaderdeck-git/
+
+# Flatpak builds
+build-dir/
+.flatpak-builder/
+repo/
+*.flatpak
