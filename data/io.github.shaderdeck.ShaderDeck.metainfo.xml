@@ -2,13 +2,38 @@
 <component type="desktop-application">
   <id>io.github.shaderdeck.ShaderDeck</id>
   <name>ShaderDeck</name>
-  <summary>Manage ReShade and RenoDX for games on Linux</summary>
+  <summary>Install ReShade, RenoDX and shader packs into Windows games</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.shaderdeck">
+    <name>ShaderDeck contributors</name>
+  </developer>
   <description>
-    <p>ShaderDeck discovers Windows games installed on Linux and provides safe, reversible ReShade and RenoDX installation.</p>
+    <p>ShaderDeck finds the Windows games you play through Steam, Heroic and Lutris, and installs ReShade, RenoDX HDR add-ons, Luma and shader packs into them in one click.</p>
+    <ul>
+      <li>One-step HDR setup: ReShade, the matching RenoDX add-on and launch options</li>
+      <li>Steam, Heroic and Lutris launch options, restored exactly on removal</li>
+      <li>Shader packs including HDR tools, kept up to date</li>
+      <li>File verification, repair, portable backups and launching without mods</li>
+    </ul>
+    <p>Mods can trigger anti-cheat. Use ShaderDeck with single-player games.</p>
   </description>
   <launchable type="desktop-id">io.github.shaderdeck.ShaderDeck.desktop</launchable>
+  <url type="homepage">https://github.com/GreatDanish1026/ShaderDeck</url>
+  <url type="bugtracker">https://github.com/GreatDanish1026/ShaderDeck/issues</url>
   <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <releases>
+    <release version="0.3.0" date="2026-12-19">
+      <description>
+        <p>A redesigned interface with one-step HDR setup, Heroic and Lutris launch options, shader packs, experimental Vulkan support and automatic detection of Nexus Mods downloads.</p>
+      </description>
+    </release>
+  </releases>
 </component>
-

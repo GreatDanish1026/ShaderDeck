@@ -11,9 +11,19 @@ import time
 import urllib.request
 import urllib.parse
 import zipfile
+from dataclasses import dataclass, field
+from collections.abc import Iterable
 from pathlib import Path
+from . import net
 
 from .ini_templates import parse_ini_template
+from .limiters import Limiter, is_pe_file
+from . import asi_loader, hdr, optiscaler, progress, reframework
+from .rules import EMPTY as EMPTY_RULES, UE_RENODX_DEFAULTS, GameRules, RulesService, unreal_major
+from .vulkan import (
+    LAYER_KEYS, VULKAN_PROXY, LayerRegistration, VulkanLoaderService, add_layer,
+    layer_manifest, prefix_for, remove_layer, windows_path,
+)
 from .models import (
     Game, GameInstall, InstallHealth, LumaMod, ManagedFile,
     ManagedFileIssue, RenoDxMod,
@@ -22,41 +32,69 @@ from .models import (
 
 RESHade_TAGS_API = "https://api.github.com/repos/crosire/reshade/tags?per_page=20"
 RESHade_DOWNLOAD = "https://reshade.me/downloads/ReShade_Setup_{version}_Addon.exe"
-PROXY_NAMES = {"dxgi.dll", "d3d11.dll", "d3d10.dll", "d3d9.dll", "opengl32.dll"}
+PROXY_NAMES = {"dxgi.dll", "d3d11.dll", "d3d10.dll", "d3d9.dll", "opengl32.dll", VULKAN_PROXY}
 UE_EXTENDED_FILENAME = "renodx-ue-extended.addon64"
-UE_RESHade_SETTINGS = {
-    "Set_Path": "0",
-    "Upgrade_R10G10B10A2_UNORM": "0",
-    "Upgrade_R8G8B8A8_UNORM": "0",
-    "Upgrade_B8G8R8A8_UNORM": "0",
-    "Upgrade_R16G16B16A16_FLOAT": "0",
-    "Upgrade_R8G8B8A8_TYPELESS": "0",
-    "Upgrade_B8G8R8A8_TYPELESS": "0",
-    "Upgrade_CopyDestinations": "0",
-    "ForceBorderless": "1",
+UE_ENGINE_HDR = {
+    "r.AllowHDR": "1",
+    "r.HDR.EnableHDROutput": "1",
+    "r.HDR.Display.OutputDevice": "3",
+    "r.HDR.Display.ColorGamut": "2",
+    "r.HDR.UI.CompositeMode": "1",
 }
-UE_ENGINE_SETTINGS = {
-    "SystemSettings": {
-        "r.AllowHDR": "1",
-        "r.HDR.EnableHDROutput": "1",
-        "r.HDR.Display.OutputDevice": "3",
-        "r.HDR.Display.ColorGamut": "2",
-        "r.HDR.UI.CompositeMode": "1",
+UE_ENGINE_LUT = {"r.LUT.UpdateEveryFrame": "1"}
+UNITY_ADDON_MARKER = "renodx-unityengine.addon"
+# Written to a new ReShade.ini. Effect Runtime Sync only matters for multiple
+# runtimes in one game; Generic Depth stays on because depth-based shaders
+# (ambient occlusion, depth of field) need it.
+RESHADE_INI_DEFAULTS = {
+    "ADDON": {"DisabledAddons": "Effect Runtime Sync"},
+    "GENERAL": {
+        "EffectSearchPaths": ".\\reshade-shaders\\Shaders\\**",
+        "TextureSearchPaths": ".\\reshade-shaders\\Textures\\**",
     },
-    "/Script/Engine.RendererSettings": {
-        "r.LUT.UpdateEveryFrame": "1",
-    },
+    "OVERLAY": {"TutorialProgress": "4", "VariableListUseTabs": "1"},
 }
+
+
+@dataclass(frozen=True, slots=True)
+class RenoDxIniPlan:
+    """What a RenoDX install writes besides the add-on file itself."""
+    defaults: dict[str, str] = field(default_factory=dict)   # [renodx], only when missing
+    forced: dict[str, str] = field(default_factory=dict)     # [renodx], always set
+    engine: dict[str, dict[str, str]] = field(default_factory=dict)  # Engine.ini, only when missing
+    summary: str = ""
+
+    @property
+    def empty(self) -> bool:
+        return not (self.defaults or self.forced or self.engine)
 
 
 class InstallError(RuntimeError):
     pass
 
 
+@dataclass(frozen=True, slots=True)
+class Conflict:
+    path: Path
+    edited: bool  # True: ShaderDeck installed it and it changed since; False: ShaderDeck didn't create it
+
+
 class FileConflict(InstallError):
-    def __init__(self, path: Path):
-        super().__init__(f"{path.name} already exists and is not managed by ShaderDeck")
-        self.path = path
+    """Files an install would replace without consent: every one the install found, not just the first."""
+
+    def __init__(self, conflicts: "list[Conflict] | Path"):
+        if isinstance(conflicts, Path):
+            conflicts = [Conflict(conflicts, False)]
+        self.conflicts = list(conflicts)
+        self.path = self.conflicts[0].path
+        names = ", ".join(conflict.path.name for conflict in self.conflicts)
+        super().__init__(f"{names} would be replaced; back up first")
+
+
+def is_config_file(path: Path) -> bool:
+    """Settings files (ReShade.ini, Engine.ini, OptiScaler.ini…) are backed up without asking:
+    games and mods rewrite them constantly, so a prompt for them would appear on almost every install."""
+    return path.suffix.casefold() == ".ini"
 
 
 def sha256(path: Path) -> str:
@@ -83,7 +121,13 @@ def is_newer_version(available: str, installed: str) -> bool:
 
 def remote_artifact_version(url: str) -> str:
     """Return a stable fingerprint without downloading the artifact body."""
-    request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "ShaderDeck/0.2"})
+    latest = re.fullmatch(r"https://github\.com/([^/]+/[^/]+)/releases/latest", url)
+    if latest:  # a release whose asset names change (OptiScaler): its tag is the version
+        tag = net.github_latest_tag(latest.group(1))
+        if not tag:
+            raise OSError(f"No release found for {latest.group(1)}")
+        return tag
+    request = net.request(url, method="HEAD")
     with urllib.request.urlopen(request, timeout=20) as response:
         resolved = urllib.parse.urlsplit(response.geturl())
         stable_url = urllib.parse.urlunsplit((resolved.scheme, resolved.netloc, resolved.path, "", ""))
@@ -144,17 +188,23 @@ class InstallStore:
 
 
 class Installer:
-    def __init__(self, cache_dir: Path, store: InstallStore):
+    def __init__(self, cache_dir: Path, store: InstallStore, rules: RulesService | None = None):
         self.cache_dir = cache_dir
         self.store = store
+        self.vulkan = VulkanLoaderService(cache_dir)
+        self.rules = rules
+        # Preferences › HDR: written into RenoDX and Luma when a game has no peak brightness of its own.
+        self.default_peak_nits: int | None = None
+
+    def game_rules(self, game: Game) -> GameRules:
+        return self.rules.current.lookup(game.name) if self.rules else EMPTY_RULES
 
     @staticmethod
     def _request(url: str) -> urllib.request.Request:
-        return urllib.request.Request(url, headers={"User-Agent": "ShaderDeck/0.1"})
+        return net.request(url)
 
     def latest_reshade_version(self) -> str:
-        with urllib.request.urlopen(self._request(RESHade_TAGS_API), timeout=20) as response:
-            tags = json.loads(response.read())
+        tags = net.fetch_json(RESHade_TAGS_API)
         versions = []
         for item in tags:
             match = re.fullmatch(r"v?(\d+(?:\.\d+){1,3})", str(item.get("name", "")))
@@ -164,12 +214,12 @@ class Installer:
             raise InstallError("Could not determine the latest ReShade release")
         return max(versions)[1]
 
-    def _download(self, url: str, destination: Path) -> Path:
+    def _download(self, url: str, destination: Path, label: str = "files") -> Path:
         destination.parent.mkdir(parents=True, exist_ok=True)
         temporary = destination.with_suffix(destination.suffix + ".part")
         try:
             with urllib.request.urlopen(self._request(url), timeout=60) as response, temporary.open("wb") as output:
-                shutil.copyfileobj(response, output)
+                progress.download(response, output, label)
             temporary.replace(destination)
         except Exception:
             temporary.unlink(missing_ok=True)
@@ -179,7 +229,7 @@ class Installer:
     def download_reshade(self, version: str) -> Path:
         archive = self.cache_dir / f"ReShade_Setup_{version}_Addon.exe"
         if not archive.exists():
-            self._download(RESHade_DOWNLOAD.format(version=version), archive)
+            self._download(RESHade_DOWNLOAD.format(version=version), archive, "ReShade")
         if not zipfile.is_zipfile(archive):
             archive.unlink(missing_ok=True)
             raise InstallError("The downloaded ReShade installer is not a valid archive")
@@ -204,7 +254,7 @@ class Installer:
             # INI files are live configuration rather than immutable payloads.
             # ShaderDeck, ReShade, and games may all update them legitimately;
             # their presence/readability is what matters for installation health.
-            if current != item.sha256 and path.suffix.casefold() != ".ini":
+            if current != item.sha256 and path.suffix.casefold() not in {".ini", ".toml"}:
                 issues.append(ManagedFileIssue(path, item.component, "modified"))
         return InstallHealth(len(install.files), tuple(issues))
 
@@ -216,9 +266,21 @@ class Installer:
         backup: Path | None = Path(existing.backup) if existing and existing.backup else None
         previous_component = existing.previous_component if existing else None
         modified = bool(existing and destination.exists() and sha256(destination) != existing.sha256)
+        config = is_config_file(destination)
         if destination.exists() and (not existing or force_layer_backup or modified):
-            if not allow_backup:
-                raise FileConflict(destination)
+            if not allow_backup and not config:
+                raise FileConflict([Conflict(destination, modified)])
+        if config and existing and modified and not force_layer_backup and existing.previous_component:
+            # A settings file layered over another component's (RenoDX's keys in ReShade.ini), edited since:
+            # the snapshot from before the layer would undo those edits on removal, so it goes, and removal
+            # keeps the file as it is then.
+            if backup:
+                backup.unlink(missing_ok=True)
+            backup = None
+        elif config and existing and modified and not force_layer_backup and backup and backup.exists():
+            # Settings files change all the time (ReShade rewrites its own ini); one backup is enough.
+            pass
+        elif destination.exists() and (not existing or force_layer_backup or modified):
             backup = destination.with_name(f"{destination.name}.shaderdeck-backup-{int(time.time())}")
             shutil.copy2(destination, backup)
             if force_layer_backup and existing and existing.component != component:
@@ -235,14 +297,48 @@ class Installer:
         ))
 
     @staticmethod
-    def _preflight_copy(destination: Path, install: GameInstall, allow_backup: bool) -> None:
-        """Raise before a multi-file install changes anything that needs consent."""
-        if not destination.exists():
+    def _preflight_copy(destination: Path, install: GameInstall, allow_backup: bool,
+                        found: list[Conflict] | None = None) -> None:
+        """Raise before an install changes anything that needs consent. With `found`, collect instead.
+
+        Settings files never ask: they are backed up without asking (see _record_copy)."""
+        if allow_backup or not destination.exists() or is_config_file(destination):
             return
         existing = next((item for item in install.files if Path(item.path) == destination), None)
         modified = bool(existing and sha256(destination) != existing.sha256)
-        if (not existing or modified) and not allow_backup:
-            raise FileConflict(destination)
+        if not existing or modified:
+            if found is None:
+                raise FileConflict([Conflict(destination, modified)])
+            if all(conflict.path != destination for conflict in found):
+                found.append(Conflict(destination, modified))
+
+    @classmethod
+    def _preflight_all(cls, destinations: Iterable[Path], install: GameInstall, allow_backup: bool) -> None:
+        """One FileConflict naming every file that needs consent."""
+        found: list[Conflict] = []
+        for destination in destinations:
+            cls._preflight_copy(destination, install, allow_backup, found)
+        if found:
+            raise FileConflict(found)
+
+    def edited_files(self, game_id: str, component: str | None) -> list[Path]:
+        """Files a removal leaves behind because they changed after ShaderDeck installed them."""
+        install = self.store.get(game_id)
+        if not install:
+            return []
+        if component == "reshade":
+            removed = lambda item: item.component not in {"reframework", "asi", "optiscaler"}  # noqa: E731
+        else:
+            removed = lambda item: component is None or item.component == component  # noqa: E731
+        edited = []
+        for item in install.files:
+            path = Path(item.path)
+            try:
+                if removed(item) and path.is_file() and sha256(path) != item.sha256:
+                    edited.append(path)
+            except OSError:
+                continue
+        return edited
 
     @staticmethod
     def _ini_with_missing_values(
@@ -404,72 +500,199 @@ class Installer:
         url_name = Path((mod.url or "").split("?", 1)[0]).name.casefold()
         return source.name.casefold() == UE_EXTENDED_FILENAME or url_name == UE_EXTENDED_FILENAME
 
-    def _configure_ue_extended(
-        self, game: Game, install: GameInstall, allow_backup: bool,
+    @staticmethod
+    def _is_unity_generic(mod: RenoDxMod, source: Path) -> bool:
+        return UNITY_ADDON_MARKER in f"{mod.url or ''} {source.name}".casefold()
+
+    def renodx_ini_plan(self, game: Game, mod: RenoDxMod, source: Path) -> RenoDxIniPlan:
+        """Decide the [renodx] and Engine.ini settings for this game and add-on.
+
+        UE-Extended follows RHI's per-game database: "native" games keep their
+        own HDR (HDR path, no Engine.ini HDR), "ini" games also get Unreal's HDR
+        output switched on in Engine.ini, and "upgrade" games use the SDR
+        upgrade path with a specific texture upgrade. Without an entry, Unreal 4
+        games get the SDR path and Unreal 5 games the HDR path with Engine.ini.
+        """
+        rules = self.game_rules(game)
+        forced = dict(rules.renodx_ini)
+        if self._is_ue_extended(mod, source):
+            if rules.unreal:
+                sdr, engine_hdr = rules.unreal.sdr_path, rules.unreal.engine_hdr
+                forced = {**rules.unreal.upgrades, **forced}
+                why = {"native": "uses the game's own HDR", "ini": "turns on Unreal's HDR output",
+                       "upgrade": "upgrades the SDR image", None: "upgrades the SDR image"}[rules.unreal.method]
+                summary = f"UE-Extended {why} (from RHI's database)"
+            else:
+                major = unreal_major(rules, game.install_dir, game.executable)
+                sdr = major == 4
+                engine_hdr = rules.ue_hdr if rules.ue_hdr is not None else major != 4
+                summary = ("UE-Extended upgrades the SDR image (Unreal Engine 4)" if sdr
+                           else "UE-Extended turns on Unreal's HDR output"
+                           + (" (Unreal Engine 5)" if major == 5 else ""))
+            if rules.custom_engine_ini:
+                engine_hdr = False
+            engine: dict[str, dict[str, str]] = {}
+            if engine_hdr:
+                engine["SystemSettings"] = dict(UE_ENGINE_HDR)
+            if rules.ue_lut is not False:
+                engine["/Script/Engine.RendererSettings"] = dict(UE_ENGINE_LUT)
+            return RenoDxIniPlan(
+                {**UE_RENODX_DEFAULTS, "Set_Path": "1" if sdr else "0"}, forced, engine, summary,
+            )
+        if self._is_unity_generic(mod, source) and rules.unity_upgrades:
+            forced = {**rules.unity_upgrades, **forced}
+            return RenoDxIniPlan({}, forced, {}, "Unity add-on with this game's upgrade settings")
+        return RenoDxIniPlan({}, forced, {}, "Game-specific RenoDX settings" if forced else "")
+
+    def _configure_renodx_ini(
+        self, game: Game, install: GameInstall, plan: RenoDxIniPlan, target_dir: Path, allow_backup: bool,
+        reset: bool = False,
     ) -> set[Path]:
+        """Writes the plan; defaults only fill in missing keys unless `reset` (Reset RenoDX settings)."""
         targets: set[Path] = set()
-        reshade_ini = game.executable.parent / "ReShade.ini"  # type: ignore[union-attr]
-        reshade_content = reshade_ini.read_text(errors="replace") if reshade_ini.exists() else ""
-        engine_ini = self._ue_engine_ini(game)
-        with tempfile.TemporaryDirectory(prefix="shaderdeck-ue-config-") as temporary:
-            reshade_source = Path(temporary) / "ReShade.ini"
-            reshade_source.write_text(self._ini_with_missing_values(
-                reshade_content, {"renodx": UE_RESHade_SETTINGS},
-            ))
-            existing = next(
-                (item for item in install.files if Path(item.path) == reshade_ini), None,
-            )
-            self._record_copy(
-                reshade_source, reshade_ini, "renodx", install,
-                allow_backup or existing is not None,
-                force_layer_backup=bool(existing and existing.component != "renodx"),
-            )
-            targets.add(reshade_ini)
+        if plan.empty:
+            return targets
+        reshade_ini = target_dir / "ReShade.ini"
+        with tempfile.TemporaryDirectory(prefix="shaderdeck-renodx-config-") as temporary:
+            if plan.defaults or plan.forced:
+                content = reshade_ini.read_text(errors="replace") if reshade_ini.exists() else ""
+                if plan.defaults:
+                    write = self._ini_with_values if reset else self._ini_with_missing_values
+                    content = write(content, {"renodx": plan.defaults})
+                if plan.forced:
+                    content = self._ini_with_values(content, {"renodx": plan.forced})
+                reshade_source = Path(temporary) / "ReShade.ini"
+                reshade_source.write_text(content)
+                existing = next(
+                    (item for item in install.files if Path(item.path) == reshade_ini), None,
+                )
+                self._record_copy(
+                    reshade_source, reshade_ini, "renodx", install,
+                    allow_backup or existing is not None,
+                    force_layer_backup=bool(existing and existing.component != "renodx"),
+                )
+                targets.add(reshade_ini)
+            engine_ini = self._ue_engine_ini(game) if plan.engine else None
             if engine_ini:
+                if engine_ini.exists():
+                    engine_ini.chmod(engine_ini.stat().st_mode | 0o200)
                 engine_content = engine_ini.read_text(errors="replace") if engine_ini.exists() else ""
                 engine_source = Path(temporary) / "Engine.ini"
-                engine_source.write_text(self._ini_with_missing_values(engine_content, UE_ENGINE_SETTINGS))
+                write = self._ini_with_values if reset else self._ini_with_missing_values
+                engine_source.write_text(write(engine_content, plan.engine))
                 self._record_copy(engine_source, engine_ini, "renodx", install, allow_backup)
+                # Unreal rewrites Engine.ini on exit and would drop the keys.
                 engine_ini.chmod(engine_ini.stat().st_mode & ~0o222)
                 targets.add(engine_ini)
         return targets
 
+    def reset_renodx_settings(self, game: Game, mod: RenoDxMod) -> RenoDxIniPlan:
+        """Sets RenoDX's game settings back to what this game needs now, replacing older or edited values.
+
+        Installs from before the per-game rules kept values such as Set_Path=0 and Upgrade_*=0, because
+        installs only add missing keys."""
+        install = self.store.get(game.id)
+        if not install or not install.renodx_name:
+            raise InstallError("Install RenoDX first")
+        addon = next((Path(item.path) for item in install.files if item.component == "renodx"
+                      and Path(item.path).suffix.casefold() in {".addon64", ".addon32"}), None)
+        if not addon:
+            raise InstallError("The RenoDX add-on file is missing; reinstall RenoDX")
+        plan = self.renodx_ini_plan(game, mod, addon)
+        if plan.empty:
+            raise InstallError("This RenoDX add-on has no game settings to reset")
+        self._configure_renodx_ini(game, install, plan, addon.parent, True, reset=True)
+        self.store.save(install)
+        return plan
+
+    def peak_nits_for(self, install: GameInstall) -> int | None:
+        return install.peak_nits if install.peak_nits is not None else self.default_peak_nits
+
     def _configure_peak_nits(self, install: GameInstall, peak_nits: int) -> Path:
-        if not 48 <= peak_nits <= 4000:
-            raise InstallError("Peak brightness must be between 48 and 4000 nits")
-        records = [
-            item for item in install.files
-            if Path(item.path).name.casefold() == "reshade.ini"
-        ]
-        if not records:
-            raise InstallError("The managed ReShade.ini file could not be found")
-        record = records[0]
+        """RenoDX: the peak in ReShade.ini's [renodx-preset1..3], in the spelling the add-on reads."""
+        if not hdr.MIN_NITS <= peak_nits <= hdr.MAX_NITS:
+            raise InstallError(f"Peak brightness must be between {hdr.MIN_NITS} and {hdr.MAX_NITS} nits")
+        record = self._reshade_ini_record(install)
         destination = Path(record.path)
         if not destination.is_file():
             raise InstallError("ReShade.ini is missing; repair ReShade first")
-        sections = {
-            f"renodx-preset{index}": {"ToneMapPeakNits": str(peak_nits)}
-            for index in range(1, 4)
-        }
+        addons = [
+            Path(item.path) for item in install.files
+            if item.component == "renodx" and Path(item.path).suffix.casefold() in {".addon64", ".addon32"}
+        ]
+        content = hdr.set_preset_nits(
+            destination.read_text(errors="replace"), peak_nits, hdr.addon_spellings(addons),
+        )
         with tempfile.TemporaryDirectory(prefix="shaderdeck-peak-") as temporary:
             source = Path(temporary) / "ReShade.ini"
-            source.write_text(self._ini_with_values(
-                destination.read_text(errors="replace"), sections,
-            ))
+            source.write_text(content)
             self._record_copy(
                 source, destination, "renodx", install, True,
                 force_layer_backup=record.component != "renodx",
             )
         return destination
 
+    def _configure_luma_peak(self, install: GameInstall, peak_nits: int) -> None:
+        """Luma: ScenePeakWhite in ReShade.ini's [Luma] (add-on builds) or in Luma.toml (standalone)."""
+        files = [item for item in install.files if item.component == "luma"]
+        if not files:
+            return
+        if any(Path(item.path).suffix.casefold() in {".addon", ".addon64", ".addon32"} for item in files):
+            record = self._reshade_ini_record(install)
+            path = Path(record.path)
+            if not path.is_file():
+                raise InstallError("ReShade.ini is missing; repair ReShade first")
+            path.write_text(hdr.set_section_value(
+                path.read_text(errors="replace"), hdr.LUMA_SECTION, hdr.LUMA_KEY, str(peak_nits),
+            ))
+            record.sha256 = sha256(path)
+            return
+        folder = min((Path(item.path).parent for item in files), key=lambda folder: len(folder.parts))
+        path = folder / "Luma" / "Luma.toml"
+        if not path.is_file():
+            path = folder / "Luma.toml"
+        created = not path.exists()
+        path.write_text(hdr.set_section_value(
+            "" if created else path.read_text(errors="replace"),
+            hdr.LUMA_SECTION, hdr.LUMA_KEY, str(peak_nits), " = ",
+        ))
+        managed = next((item for item in install.files if Path(item.path) == path), None)
+        if managed:
+            managed.sha256 = sha256(path)
+        elif created:
+            # Removing Luma takes it away again; Luma itself adds the rest of its settings later.
+            install.files.append(ManagedFile(str(path), "luma", sha256(path), None))
+
     def set_peak_nits(self, game_id: str, peak_nits: int) -> GameInstall:
         install = self.store.get(game_id)
-        if not install or not install.renodx_name:
-            raise InstallError("Install RenoDX before setting peak brightness")
-        self._configure_peak_nits(install, peak_nits)
+        if not install or not (install.renodx_name or install.luma_name):
+            raise InstallError("Install RenoDX or Luma before setting peak brightness")
+        self._write_peak_nits(install, peak_nits)
         install.peak_nits = peak_nits
         self.store.save(install)
         return install
+
+    def _write_peak_nits(self, install: GameInstall, peak_nits: int) -> None:
+        if install.renodx_name:
+            self._configure_peak_nits(install, peak_nits)
+        if install.luma_name:
+            self._configure_luma_peak(install, peak_nits)
+
+    def peak_nits_games(self) -> list[GameInstall]:
+        return [install for install in self.store.all().values() if install.renodx_name or install.luma_name]
+
+    def apply_peak_nits_everywhere(self, peak_nits: int) -> tuple[int, list[str]]:
+        """Preferences › Apply to Installed Games: every game with RenoDX or Luma. (count, failures)."""
+        count, failures = 0, []
+        for install in self.peak_nits_games():
+            try:
+                self._write_peak_nits(install, peak_nits)
+                install.peak_nits = peak_nits
+                self.store.save(install)
+                count += 1
+            except (InstallError, OSError) as error:
+                failures.append(f"{install.game_name or install.game_id}: {error}")
+        return count, failures
 
     @staticmethod
     def _remove_stale_component_files(
@@ -536,18 +759,26 @@ class Installer:
         install = self.store.get(game.id) or GameInstall(
             game_id=game.id, game_name=game.name, executable=str(game.executable)
         )
-        proxy_path = target_dir / proxy_name
-        self._record_copy(source, proxy_path, "reshade", install, allow_backup)
+        if proxy_name == VULKAN_PROXY:
+            current_paths = self._install_vulkan_layer(game, source, install, allow_backup, target_dir)
+        else:
+            proxy_path = target_dir / proxy_name
+            if self._owner(install, proxy_path) == "optiscaler":
+                # OptiScaler holds this name and loads ReShade itself (LoadReshade=true).
+                proxy_path = target_dir / optiscaler.RESHADE_NAME
+                install.optiscaler_reshade = proxy_name
+                self._set_optiscaler_ini(install, target_dir, "Plugins", "LoadReshade", "true")
+            self._claim_dll(install, proxy_path, "reshade", only={"reframework", "asi"})
+            self._record_copy(source, proxy_path, "reshade", install, allow_backup)
+            current_paths = {proxy_path}
+            self._remove_vulkan_layer(install)
         ini = target_dir / "ReShade.ini"
         if not ini.exists():
-            ini.write_text(
-                "[GENERAL]\nEffectSearchPaths=.\\reshade-shaders\\Shaders\\**\n"
-                "TextureSearchPaths=.\\reshade-shaders\\Textures\\**\n"
-            )
+            overrides = self.game_rules(game).reshade_ini
+            ini.write_text(self._ini_with_values("", {**RESHADE_INI_DEFAULTS, **overrides}))
             install.files.append(ManagedFile(str(ini), "reshade", sha256(ini)))
         (target_dir / "reshade-shaders" / "Shaders").mkdir(parents=True, exist_ok=True)
         (target_dir / "reshade-shaders" / "Textures").mkdir(parents=True, exist_ok=True)
-        current_paths = {proxy_path}
         current_paths.update(
             Path(item.path) for item in install.files
             if item.component == "reshade" and Path(item.path).name.casefold() == "reshade.ini"
@@ -559,6 +790,44 @@ class Installer:
         self.store.save(install)
         return install
 
+    def _install_vulkan_layer(
+        self, game: Game, source: Path, install: GameInstall, allow_backup: bool, target_dir: Path,
+    ) -> set[Path]:
+        """Install ReShade as a Vulkan layer loaded by the native Khronos loader."""
+        prefix = prefix_for(game)
+        if not prefix:
+            raise InstallError(
+                "ReShade for Vulkan needs the game's Wine prefix. Launch the game once so its prefix exists, then try again."
+            )
+        architecture = pe_architecture(game.executable)  # type: ignore[arg-type]
+        layer_dll = target_dir / f"ReShade{architecture}.dll"
+        manifest = target_dir / f"ReShade{architecture}.json"
+        loader = target_dir / VULKAN_PROXY
+        self._preflight_all((layer_dll, manifest, loader), install, allow_backup)
+        with tempfile.TemporaryDirectory(prefix="shaderdeck-vulkan-") as temporary:
+            staged_loader = self.vulkan.extract_loader(architecture, Path(temporary) / VULKAN_PROXY)
+            staged_manifest = Path(temporary) / manifest.name
+            staged_manifest.write_text(layer_manifest(architecture), encoding="utf-8")
+            self._record_copy(staged_loader, loader, "reshade", install, allow_backup)
+            self._record_copy(staged_manifest, manifest, "reshade", install, allow_backup)
+        self._record_copy(source, layer_dll, "reshade", install, allow_backup)
+        registration = add_layer(prefix / "system.reg", LAYER_KEYS[architecture], windows_path(manifest))
+        previous = LayerRegistration.from_dict(install.vulkan_layer) if install.vulkan_layer else None
+        same = bool(previous and (previous.registry, previous.key, previous.value)
+                    == (registration.registry, registration.key, registration.value))
+        if previous and not same:
+            remove_layer(previous)
+        if not same:
+            # Keep the original record when re-installing so created_key survives.
+            install.vulkan_layer = registration.to_dict()
+        return {layer_dll, manifest, loader}
+
+    @staticmethod
+    def _remove_vulkan_layer(install: GameInstall) -> None:
+        if install.vulkan_layer:
+            remove_layer(LayerRegistration.from_dict(install.vulkan_layer))
+            install.vulkan_layer = None
+
     def install_renodx(
         self, game: Game, mod: RenoDxMod, allow_backup: bool = False,
         release: str | None = None,
@@ -569,7 +838,7 @@ class Installer:
             raise InstallError("This RenoDX entry must be downloaded from its source page")
         filename = Path(mod.url.split("?", 1)[0]).name
         with tempfile.TemporaryDirectory(prefix="shaderdeck-") as temporary:
-            source = self._download(mod.url, Path(temporary) / filename)
+            source = self._download(mod.url, Path(temporary) / filename, "RenoDX")
             return self.install_renodx_file(game, mod, source, allow_backup, release)
 
     def install_renodx_setup(
@@ -584,7 +853,7 @@ class Installer:
                 raise InstallError("This RenoDX entry must be downloaded from its source page")
             filename = Path(mod.url.split("?", 1)[0]).name
             with tempfile.TemporaryDirectory(prefix="shaderdeck-setup-") as temporary:
-                downloaded = self._download(mod.url, Path(temporary) / filename)
+                downloaded = self._download(mod.url, Path(temporary) / filename, "RenoDX")
                 return self.install_renodx_setup(
                     game, mod, proxy_name, allow_backup, release, downloaded,
                     reshade_archive, reshade_version,
@@ -679,19 +948,22 @@ class Installer:
         target_dir = target_dir or self._renodx_target_dir(game, mod)
         filename = source.name
         destination = target_dir / filename
-        ue_extended = self._is_ue_extended(mod, source)
-        self._preflight_copy(destination, install, allow_backup)
-        if ue_extended:
-            self._preflight_copy(game.executable.parent / "ReShade.ini", install, allow_backup)
+        plan = self.renodx_ini_plan(game, mod, source)
+        found: list[Conflict] = []
+        self._preflight_copy(destination, install, allow_backup, found)
+        if plan.defaults or plan.forced:
+            self._preflight_copy(target_dir / "ReShade.ini", install, allow_backup, found)
+        if plan.engine:
             engine_ini = self._ue_engine_ini(game)
             if engine_ini:
-                self._preflight_copy(engine_ini, install, allow_backup)
+                self._preflight_copy(engine_ini, install, allow_backup, found)
+        if found:
+            raise FileConflict(found)
         self._record_copy(source, destination, "renodx", install, allow_backup)
         current_paths = {destination}
-        if ue_extended:
-            current_paths.update(self._configure_ue_extended(game, install, allow_backup))
-        if install.peak_nits is not None:
-            current_paths.add(self._configure_peak_nits(install, install.peak_nits))
+        current_paths.update(self._configure_renodx_ini(game, install, plan, target_dir, allow_backup))
+        if (peak := self.peak_nits_for(install)) is not None:
+            current_paths.add(self._configure_peak_nits(install, peak))
         self._remove_stale_component_files(install, "renodx", current_paths)
         install.renodx_name = mod.name
         install.renodx_url = mod.url or mod.source_url
@@ -726,7 +998,7 @@ class Installer:
             game_id=game.id, game_name=game.name, executable=str(game.executable)
         )
         with tempfile.TemporaryDirectory(prefix="shaderdeck-luma-") as temporary:
-            archive_path = self._download(mod.url, Path(temporary) / "luma.zip")
+            archive_path = self._download(mod.url, Path(temporary) / "luma.zip", "Luma")
             if mod.sha256 and sha256(archive_path) != mod.sha256:
                 raise InstallError("The Luma package failed SHA-256 verification")
             if not zipfile.is_zipfile(archive_path):
@@ -735,6 +1007,7 @@ class Installer:
                 files = self._safe_archive_files(archive)
                 addon_format = any(relative.suffix.casefold() in {".addon", ".addon64", ".addon32"} for _, relative in files)
                 planned: list[tuple[Path, Path]] = []
+                found: list[Conflict] = []
                 for item, relative in files:
                     destination = game.executable.parent / relative
                     # Add-on Luma bundles often include ReShade as dxgi.dll. Preserve a newer
@@ -747,21 +1020,29 @@ class Installer:
                     )
                     if destination.exists() and (
                         not managed or managed.component != "luma" or modified
-                    ) and not allow_backup:
-                        raise FileConflict(destination)
+                    ) and not allow_backup and not is_config_file(destination):
+                        found.append(Conflict(destination, modified and managed.component == "luma"))
+                        continue
                     extracted = Path(temporary) / "extracted" / relative
                     extracted.parent.mkdir(parents=True, exist_ok=True)
                     with archive.open(item) as source, extracted.open("wb") as output:
                         shutil.copyfileobj(source, output)
                     planned.append((extracted, destination))
+                if found:
+                    raise FileConflict(found)
                 for source, destination in planned:
                     managed = next((entry for entry in install.files if Path(entry.path) == destination), None)
                     self._record_copy(
                         source, destination, "luma", install, allow_backup,
                         force_layer_backup=bool(managed and managed.component != "luma"),
                     )
-        self._remove_stale_component_files(install, "luma", {destination for _, destination in planned})
+        self._remove_stale_component_files(install, "luma", {destination for _, destination in planned} | {
+            Path(item.path) for item in install.files
+            if item.component == "luma" and Path(item.path).name.casefold() == "luma.toml"
+        })
         install.luma_name = mod.name
+        if (peak := self.peak_nits_for(install)) is not None:
+            self._configure_luma_peak(install, peak)
         install.luma_url = mod.url
         install.luma_release = release
         self.store.save(install)
@@ -837,7 +1118,301 @@ class Installer:
         self.store.save(install)
         return install
 
-    def uninstall(self, game_id: str, component: str | None = None) -> None:
+    def limiter_target_dir(self, game: Game, install: GameInstall | None) -> Path:
+        """Add-ons load from beside ReShade."""
+        from .updates import installed_reshade_target
+
+        _proxy, target = installed_reshade_target(install) if install else ("", None)
+        if target:
+            return target
+        if not game.executable:
+            raise InstallError("Select a Windows game executable first")
+        return game.executable.parent
+
+    def install_limiter(
+        self, game: Game, limiter: Limiter, allow_backup: bool = False,
+        release: str | None = None, source: Path | None = None, version: str | None = None,
+    ) -> GameInstall:
+        """Install ReLimiter or Display Commander; replaces the other one if present."""
+        if not game.executable:
+            raise InstallError("Select a Windows game executable first")
+        install = self.store.get(game.id)
+        if not install or not install.reshade_version:
+            raise InstallError("Install ReShade with full add-on support first")
+        bits = pe_architecture(game.executable)
+        url = limiter.url(bits)
+        if source is None:
+            with tempfile.TemporaryDirectory(prefix="shaderdeck-limiter-") as temporary:
+                downloaded = self._download(url, Path(temporary) / limiter.filename(bits), limiter.name)
+                return self.install_limiter(game, limiter, allow_backup, release, downloaded, version)
+        if not is_pe_file(source):
+            raise InstallError(f"The downloaded {limiter.name} add-on is not a valid DLL")
+        destination = self.limiter_target_dir(game, install) / limiter.filename(bits)
+        self._preflight_copy(destination, install, allow_backup)
+        self._record_copy(source, destination, "limiter", install, allow_backup)
+        # Switching limiters: the other one's file is removed (or kept if the user modified it).
+        self._remove_stale_component_files(install, "limiter", {destination})
+        install.limiter_id = limiter.id
+        install.limiter_name = f"{limiter.name} {version}" if version else limiter.name
+        install.limiter_url = url
+        install.limiter_release = release  # None: the next update check records a baseline
+        self.store.save(install)
+        return install
+
+    @staticmethod
+    def _claim_dll(install: GameInstall, destination: Path, component: str,
+                   only: set[str] | None = None) -> None:
+        """Refuse to take a DLL name another ShaderDeck component already owns in this game.
+
+        only: refuse just these owners (ReShade's proxy may be layered over by Luma on purpose)."""
+        owner = next((item.component for item in install.files
+                      if Path(item.path) == destination and item.component != component
+                      and (only is None or item.component in only)), None)
+        if owner:
+            names = asi_loader.COMPONENT_NAMES
+            raise InstallError(f"{destination.name} is already used by {names.get(owner, owner)} in this game")
+
+    @staticmethod
+    def dll_owners(install: GameInstall | None, directory: Path) -> dict[str, str]:
+        """Managed files directly in `directory`: lower-case file name → component."""
+        if not install:
+            return {}
+        return {Path(item.path).name.casefold(): item.component for item in install.files
+                if Path(item.path).parent == directory}
+
+    @staticmethod
+    def _owner(install: GameInstall, path: Path) -> str | None:
+        return next((item.component for item in install.files if Path(item.path) == path), None)
+
+    def _set_optiscaler_ini(self, install: GameInstall, directory: Path, section: str, key: str, value: str) -> None:
+        """Change one OptiScaler.ini value; its record follows, so removal still recognises the file."""
+        path = directory / optiscaler.INI_NAME
+        item = next((entry for entry in install.files if Path(entry.path) == path), None)
+        if not item or not path.is_file():
+            return
+        tracked = sha256(path) == item.sha256
+        path.write_text(optiscaler.ini_set(path.read_text(encoding="utf-8-sig", errors="replace"), section, key, value),
+                        encoding="utf-8")
+        if tracked:
+            item.sha256 = sha256(path)
+
+    def stage_optiscaler(self, tag: str | None = None) -> tuple[Path, str]:
+        """Download and unpack a release once (cache/optiscaler/<tag>); returns (folder, tag)."""
+        tag = tag or net.github_latest_tag(optiscaler.REPO)
+        if not tag or not re.fullmatch(r"[\w.+-]+", tag):
+            raise InstallError("Couldn't find the latest OptiScaler release")
+        staged = self.cache_dir / "optiscaler" / tag
+        if (staged / ".complete").is_file():
+            return staged, tag
+        html = net.fetch(optiscaler.assets_page(tag), stale_ok=False).decode("utf-8", "replace")
+        url = optiscaler.release_asset(html, tag)
+        if not url:
+            raise InstallError(f"OptiScaler {tag} has no .7z download")
+        shutil.rmtree(staged, ignore_errors=True)
+        partial = staged.with_name(f"{tag}.partial")
+        shutil.rmtree(partial, ignore_errors=True)
+        partial.mkdir(parents=True)
+        try:
+            archive = self._download(url, partial / "OptiScaler.7z", "OptiScaler")
+            progress.report("Unpacking OptiScaler…")
+            optiscaler.extract(archive, partial / "files")
+            archive.unlink()
+        except ValueError as error:
+            shutil.rmtree(partial, ignore_errors=True)
+            raise InstallError(str(error)) from error
+        (partial / "files" / ".complete").touch()
+        (partial / "files").rename(staged)
+        shutil.rmtree(partial, ignore_errors=True)
+        # Older releases are not needed any more (each is about 300 MB unpacked).
+        for old in staged.parent.iterdir():
+            if old != staged:
+                shutil.rmtree(old, ignore_errors=True)
+        return staged, tag
+
+    def install_optiscaler(
+        self, game: Game, dll_name: str, dlss_inputs: bool = True, allow_backup: bool = False,
+        release: str | None = None, source: Path | None = None, version: str | None = None,
+    ) -> GameInstall:
+        """Install OptiScaler beside the exe as dll_name. source: an unpacked release folder."""
+        if not game.executable:
+            raise InstallError("Select a Windows game executable first")
+        if pe_architecture(game.executable) != 64:
+            raise InstallError("OptiScaler supports 64-bit games only")
+        names = {name.casefold(): name for name in optiscaler.NAMES}
+        if dll_name.casefold() not in names:
+            raise InstallError(f"OptiScaler can't be installed as {dll_name}")
+        dll_name = names[dll_name.casefold()]
+        if source is None:
+            source, tag = self.stage_optiscaler(release)
+            release, version = tag, version or tag
+        main = source / optiscaler.MAIN_DLL
+        if not main.is_file() or not is_pe_file(main) or b"OptiScaler" not in main.read_bytes():
+            raise InstallError("The OptiScaler download doesn't contain OptiScaler.dll")
+        install = self.store.get(game.id) or GameInstall(game.id, game.name, str(game.executable))
+        directory = game.executable.parent
+        destination = directory / dll_name
+        self._claim_dll(install, destination, "optiscaler", only={"reframework", "asi", "luma", "renodx", "limiter"})
+        reshade_here = self._owner(install, destination) == "reshade"
+        reshade_moved = directory / optiscaler.RESHADE_NAME
+        if reshade_here and reshade_moved.exists() and self._owner(install, reshade_moved) != "reshade":
+            raise InstallError(f"{optiscaler.RESHADE_NAME} already exists in the game folder")
+        planned: list[tuple[Path, Path]] = []
+        for relative in optiscaler.payload(source):
+            target = destination if relative == Path(optiscaler.MAIN_DLL) else directory / relative
+            if relative == Path(optiscaler.INI_NAME) and self._owner(install, target) == "optiscaler":
+                continue  # keep the user's settings on update; new keys default to auto anyway
+            planned.append((source / relative, target))
+        found: list[Conflict] = []
+        for _source, target in planned:
+            if target == destination and reshade_here:
+                continue
+            self._claim_dll(install, target, "optiscaler", only={"reshade", "reframework", "asi", "luma", "renodx"}
+                            if target != destination else set())
+            self._preflight_copy(target, install, allow_backup, found)
+        if found:
+            raise FileConflict(found)
+        if reshade_here:
+            # ReShade moves aside and OptiScaler loads it; a backup of the game's own file stays with the name.
+            item = next(entry for entry in install.files if Path(entry.path) == destination)
+            destination.replace(reshade_moved)
+            item.path = str(reshade_moved)
+            moved_backup, item.backup = item.backup, None
+            install.optiscaler_reshade = dll_name
+        else:
+            moved_backup = None
+        progress.report("Copying OptiScaler into the game folder…")
+        for file_source, target in planned:
+            self._record_copy(file_source, target, "optiscaler", install, allow_backup)
+            if target == destination and moved_backup:
+                next(entry for entry in install.files if Path(entry.path) == destination).backup = moved_backup
+        self._remove_stale_component_files(install, "optiscaler", {target for _source, target in planned}
+                                           | {directory / optiscaler.INI_NAME})
+        if self._owner(install, reshade_moved) == "reshade":
+            self._set_optiscaler_ini(install, directory, "Plugins", "LoadReshade", "true")
+        self._set_optiscaler_ini(install, directory, "Spoofing", "Dxgi", "auto" if dlss_inputs else "false")
+        install.optiscaler_dll = dll_name
+        install.optiscaler_name = f"OptiScaler {version}" if version else "OptiScaler"
+        install.optiscaler_url = optiscaler.LATEST_URL
+        install.optiscaler_release = release
+        install.optiscaler_dlss_inputs = dlss_inputs
+        self.store.save(install)
+        return install
+
+    def set_optiscaler_dlss_inputs(self, game_id: str, enabled: bool) -> None:
+        """Turn OptiScaler's NVIDIA spoofing (DLSS inputs on AMD and Intel) on or off."""
+        install = self.store.get(game_id)
+        if not install or not install.optiscaler_dll:
+            raise InstallError("OptiScaler isn't installed")
+        self._set_optiscaler_ini(install, Path(install.executable).parent, "Spoofing", "Dxgi",
+                                 "auto" if enabled else "false")
+        install.optiscaler_dlss_inputs = enabled
+        self.store.save(install)
+
+    def _release_optiscaler(self, install: GameInstall) -> Path | None:
+        """Before OptiScaler's files go: the DLL ReShade gets back takes over any backup kept for it."""
+        original = install.optiscaler_reshade
+        if not original or not install.executable:
+            return None
+        directory = Path(install.executable).parent
+        reshade = next((entry for entry in install.files if entry.component == "reshade"
+                        and Path(entry.path) == directory / optiscaler.RESHADE_NAME), None)
+        if not reshade:
+            return None
+        holder = next((entry for entry in install.files if entry.component == "optiscaler"
+                       and Path(entry.path) == directory / original), None)
+        if holder and holder.backup:
+            reshade.backup, holder.backup = holder.backup, None
+        return directory / original
+
+    def install_asi_loader(
+        self, game: Game, dll_name: str, allow_backup: bool = False, release: str | None = None,
+        source: Path | None = None, version: str | None = None,
+    ) -> GameInstall:
+        """Install the Ultimate ASI Loader beside the exe as `dll_name`.
+
+        A game file already using that name is kept as <name>Hooked.dll, which the loader still loads;
+        a mod's own copy of the loader is simply replaced. Both come back when the loader is removed."""
+        if not game.executable:
+            raise InstallError("Select a Windows game executable first")
+        bits = pe_architecture(game.executable)
+        allowed = {name.casefold(): name for name in asi_loader.names_for(bits)}
+        if dll_name.casefold() not in allowed:
+            raise InstallError(f"The ASI Loader can't be installed as {dll_name} in a {bits}-bit game")
+        dll_name = allowed[dll_name.casefold()]
+        reserved = {name.casefold(): mod for name, mod in asi_loader.RESERVED.get(game.name, {}).items()}
+        if dll_name.casefold() in reserved:
+            raise InstallError(f"{dll_name} is kept free for {reserved[dll_name.casefold()]} in {game.name}")
+        if source is None:
+            with tempfile.TemporaryDirectory(prefix="shaderdeck-asi-") as temporary:
+                archive = self._download(asi_loader.url(bits), Path(temporary) / "Ultimate-ASI-Loader.zip", "ASI Loader")
+                return self.install_asi_loader(game, dll_name, allow_backup, release, archive, version)
+        with tempfile.TemporaryDirectory(prefix="shaderdeck-asi-") as temporary:
+            try:
+                dll = reframework.extract_dll(source, Path(temporary) / asi_loader.INNER_DLL)
+            except (zipfile.BadZipFile, ValueError) as error:
+                raise InstallError(f"The ASI Loader download is not usable: {error}") from error
+            if not is_pe_file(dll) or not asi_loader.is_asi_loader(dll):
+                raise InstallError("The downloaded file is not the Ultimate ASI Loader")
+            install = self.store.get(game.id) or GameInstall(game.id, game.name, str(game.executable))
+            directory = game.executable.parent
+            destination = directory / dll_name
+            hooked = directory / asi_loader.hooked_name(dll_name)
+            self._claim_dll(install, destination, "asi")
+            self._claim_dll(install, hooked, "asi")
+            managed = {Path(item.path) for item in install.files}
+            # A file of the game (or another tool) under this name: keep it loading as <name>Hooked.dll.
+            chain = (destination.exists() and destination not in managed
+                     and not asi_loader.is_asi_loader(destination))
+            if chain and hooked.exists() and hooked not in managed:
+                raise InstallError(f"{dll_name} and {hooked.name} both exist already; remove one of them first")
+            self._preflight_copy(destination, install, allow_backup)
+            if chain:
+                self._record_copy(destination, hooked, "asi", install, allow_backup)
+            self._record_copy(dll, destination, "asi", install, allow_backup)
+            current = {destination, hooked} if chain or hooked in managed else {destination}
+            # Moving to another name: the old copy goes and its original comes back.
+            self._remove_stale_component_files(install, "asi", current)
+        install.asi_dll = dll_name
+        install.asi_name = f"Ultimate ASI Loader {version}" if version else "Ultimate ASI Loader"
+        install.asi_url = asi_loader.url(bits)
+        install.asi_release = release  # None: the next update check records a baseline
+        self.store.save(install)
+        return install
+
+    def install_reframework(
+        self, game: Game, allow_backup: bool = False, release: str | None = None,
+        source: Path | None = None, version: str | None = None,
+    ) -> GameInstall:
+        """Install REFramework's dinput8.dll beside the game's executable (no ReShade needed)."""
+        if not game.executable:
+            raise InstallError("Select a Windows game executable first")
+        if pe_architecture(game.executable) != 64:
+            raise InstallError("REFramework supports 64-bit RE Engine games only")
+        if source is None:
+            with tempfile.TemporaryDirectory(prefix="shaderdeck-reframework-") as temporary:
+                archive = self._download(reframework.URL, Path(temporary) / "REFramework.zip", "REFramework")
+                return self.install_reframework(game, allow_backup, release, archive, version)
+        with tempfile.TemporaryDirectory(prefix="shaderdeck-reframework-") as temporary:
+            try:
+                dll = reframework.extract_dll(source, Path(temporary) / reframework.DLL_NAME)
+            except (zipfile.BadZipFile, ValueError) as error:
+                raise InstallError(f"The REFramework download is not usable: {error}") from error
+            if not is_pe_file(dll):
+                raise InstallError("REFramework's dinput8.dll is not a valid DLL")
+            install = self.store.get(game.id) or GameInstall(game.id, game.name, str(game.executable))
+            destination = game.executable.parent / reframework.DLL_NAME
+            self._claim_dll(install, destination, "reframework")
+            self._preflight_copy(destination, install, allow_backup)
+            self._record_copy(dll, destination, "reframework", install, allow_backup)
+        install.reframework_name = f"REFramework {version}" if version else "REFramework"
+        install.reframework_url = reframework.URL
+        install.reframework_release = release  # None: the next update check records a baseline
+        self.store.save(install)
+        return install
+
+    def uninstall(self, game_id: str, component: str | None = None,
+                  keep: frozenset[str] = frozenset()) -> None:
+        """Remove one component, or everything except the components in `keep`."""
         install = self.store.get(game_id)
         if not install:
             return
@@ -845,13 +1420,26 @@ class Installer:
             Path(install.reshade_template_backup).unlink(missing_ok=True)
             install.reshade_template = None
             install.reshade_template_backup = None
+        reshade_return = self._release_optiscaler(install) if component == "optiscaler" else None
         kept: list[ManagedFile] = []
         for item in install.files:
-            if component and item.component != component:
+            if (component and item.component != component) or item.component in keep:
                 kept.append(item)
                 continue
             path = Path(item.path)
-            if path.exists() and sha256(path) == item.sha256:
+            previous_stays = bool(item.previous_component) and (
+                (component is not None and item.previous_component != component) or item.previous_component in keep)
+            if path.exists() and item.previous_component and (
+                    sha256(path) != item.sha256 or not (item.backup and Path(item.backup).exists())):
+                # Layered over another component's file (RenoDX's keys in ReShade.ini) and edited since, or
+                # its snapshot was dropped because edits were merged in: the current content stays (the
+                # snapshot would undo the user's settings), it goes back to that component, and the
+                # snapshot, ShaderDeck's own copy, goes.
+                if item.backup:
+                    Path(item.backup).unlink(missing_ok=True)
+                if previous_stays:
+                    kept.append(ManagedFile(str(path), item.previous_component, sha256(path)))
+            elif path.exists() and sha256(path) == item.sha256:
                 path.unlink()
                 if item.backup and Path(item.backup).exists():
                     if component is None and item.previous_component:
@@ -861,17 +1449,47 @@ class Installer:
                         if restored:
                             kept.append(restored)
         install.files = kept
+        if component in (None, "optiscaler") and "optiscaler" not in keep and install.optiscaler_dll:
+            directory = Path(install.executable).parent
+            for log in optiscaler.LOGS:
+                (directory / log).unlink(missing_ok=True)
+            for folder in optiscaler.FOLDERS:
+                try:
+                    (directory / folder).rmdir()  # only when empty: a user's own files stay
+                except OSError:
+                    pass
+            moved = next((entry for entry in install.files if entry.component == "reshade"
+                          and Path(entry.path) == directory / optiscaler.RESHADE_NAME), None)
+            if moved and reshade_return and not reshade_return.exists():
+                Path(moved.path).replace(reshade_return)
+                moved.path = str(reshade_return)
+            install.optiscaler_dll = install.optiscaler_name = install.optiscaler_url = None
+            install.optiscaler_release = install.optiscaler_reshade = None
+            install.optiscaler_dlss_inputs = True
         if component in (None, "reshade"):
             install.reshade_version = None
+            self._remove_vulkan_layer(install)
         if component in (None, "renodx"):
             install.renodx_name = None
             install.renodx_url = None
             install.renodx_release = None
-            install.peak_nits = None
+        if component in (None, "asi") and "asi" not in keep:
+            install.asi_dll = install.asi_name = install.asi_url = install.asi_release = None
+        if component in (None, "reframework") and "reframework" not in keep:
+            install.reframework_name = install.reframework_url = install.reframework_release = None
+        if component in (None, "limiter"):
+            install.limiter_id = install.limiter_name = None
+            install.limiter_url = install.limiter_release = None
         if component in (None, "luma"):
             install.luma_name = None
             install.luma_url = None
             install.luma_release = None
+        if not install.renodx_name and not install.luma_name:
+            install.peak_nits = None
+        if component is None:
+            install.shader_packs = {}
+        elif component.startswith("shaders:"):
+            install.shader_packs.pop(component.removeprefix("shaders:"), None)
         if install.files:
             self.store.save(install)
         else:
@@ -879,9 +1497,13 @@ class Installer:
 
     def remove_component(self, game_id: str, component: str) -> None:
         """Remove one component, cascading ReShade removal through its add-ons."""
-        if component not in {"reshade", "renodx", "luma"}:
+        if component not in {"reshade", "renodx", "luma", "limiter", "reframework", "asi", "optiscaler"} and not re.fullmatch(r"shaders:[a-z0-9-]+", component):
             raise InstallError("Unknown managed component")
         # RenoDX requires ReShade, and ShaderDeck may have omitted Luma's bundled
         # proxy in favor of its managed ReShade proxy. Removing that shared loader
         # therefore removes the dependent add-ons as well.
-        self.uninstall(game_id, None if component == "reshade" else component)
+        # REFramework, the ASI Loader and OptiScaler don't need ReShade, so they stay.
+        if component == "reshade":
+            self.uninstall(game_id, None, keep=frozenset({"reframework", "asi", "optiscaler"}))
+        else:
+            self.uninstall(game_id, component)

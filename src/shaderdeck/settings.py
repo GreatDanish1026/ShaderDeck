@@ -1,0 +1,53 @@
+"""User preferences stored as a small JSON file in the data folder."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+
+class Settings:
+    def __init__(self, path: Path):
+        self.path = path
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            data = {}
+        self.data: dict = data if isinstance(data, dict) else {}
+
+    @property
+    def github_token(self) -> str | None:
+        value = self.data.get("github_token")
+        return value if isinstance(value, str) and value else None
+
+    @github_token.setter
+    def github_token(self, value: str | None) -> None:
+        value = (value or "").strip()
+        if value:
+            self.data["github_token"] = value
+        else:
+            self.data.pop("github_token", None)
+        self.save()
+
+    @property
+    def peak_nits(self) -> int | None:
+        """Preferences › HDR: the peak brightness written into RenoDX and Luma; None leaves their default."""
+        value = self.data.get("peak_nits")
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+    @peak_nits.setter
+    def peak_nits(self, value: int | None) -> None:
+        if value:
+            self.data["peak_nits"] = int(value)
+        else:
+            self.data.pop("peak_nits", None)
+        self.save()
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        # The token is read-only (no scopes), but keep it private to the user.
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w") as handle:
+            json.dump(self.data, handle, indent=2)
+        temporary.replace(self.path)

@@ -7,6 +7,8 @@ import urllib.request
 import urllib.parse
 from pathlib import Path
 
+from . import net
+
 
 _STEAM_ARTWORK = re.compile(
     r"^(https://cdn\.cloudflare\.steamstatic\.com/steam/apps/\d+)/[^/?]+(?:\?.*)?$"
@@ -46,7 +48,7 @@ class ArtworkService:
         temporary = destination.with_suffix(destination.suffix + ".part")
         last_error: Exception | None = None
         for candidate in artwork_candidates(url):
-            request = urllib.request.Request(candidate, headers={"User-Agent": "ShaderDeck/0.2"})
+            request = net.request(candidate)
             try:
                 with urllib.request.urlopen(request, timeout=20) as response, temporary.open("wb") as output:
                     content_type = response.headers.get("Content-Type", "").casefold()

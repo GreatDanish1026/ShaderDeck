@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from . import net
 from .catalog import match_luma, match_mod, normalize_name
 from .models import Game, LumaMod, RenoDxMod
 
@@ -333,10 +334,8 @@ class ManifestService:
             baseline = cached
         if not self.url:
             return baseline
-        request = urllib.request.Request(self.url, headers={"User-Agent": "ShaderDeck/0.3"})
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                content = response.read(MAX_MANIFEST_BYTES + 1)
+            content = net.fetch(self.url, max_bytes=MAX_MANIFEST_BYTES, stale_ok=False)
             remote = parse_manifest(content, "remote")
         except (OSError, ManifestError):
             return baseline

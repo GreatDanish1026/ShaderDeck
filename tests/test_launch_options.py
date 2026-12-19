@@ -6,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
-from shaderdeck.launch_options import (
+from shaderdeck.launchers.steam import (
     LaunchOptionConflict, SteamLaunchOptionManager, build_launch_options,
     read_launch_options,
 )
@@ -103,6 +103,12 @@ class LaunchOptionTests(unittest.TestCase):
         with self.assertRaises(LaunchOptionConflict):
             build_launch_options('WINEDLLOVERRIDES="foo=n" %command%', "dxgi.dll")
 
+    def test_several_dlls(self):
+        self.assertEqual(
+            build_launch_options("", "dxgi.dll, dinput8.dll,DXGI.dll"),
+            'PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1 WINEDLLOVERRIDES="dxgi,dinput8=n,b" %command%',
+        )
+
     def test_arguments_without_command_are_kept(self):
         self.assertEqual(
             build_launch_options("-novid", "d3d9.dll"),
@@ -141,7 +147,7 @@ class LaunchOptionTests(unittest.TestCase):
     def test_quotes_and_backslashes_round_trip(self):
         value = r'path="C:\\Games\\A B" %command%'
         text = self.config.read_text()
-        from shaderdeck.launch_options import _set_launch_options
+        from shaderdeck.launchers.steam import _set_launch_options
         self.config.write_text(_set_launch_options(text, "123", value))
         self.assertEqual(read_launch_options(self.config, "123")[1], value)
 
@@ -161,3 +167,36 @@ class LaunchOptionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SteamRevertTests(unittest.TestCase):
+    """Steam rewrites localconfig.vdf on exit, undoing edits made while it ran."""
+
+    setUp = LaunchOptionTests.setUp
+    tearDown = LaunchOptionTests.tearDown
+
+    def _revert(self):
+        text = self.config.read_text()
+        record = self.manager.status(self.game).record
+        self.config.write_text(text.replace(record.applied.replace('"', '\\"'), "gamemoderun %command% -foo"))
+
+    def test_reverted_options_are_reported_and_can_be_reapplied(self):
+        self.manager.apply(self.game, "dxgi.dll")
+        self._revert()
+        self.assertEqual(self.manager.status(self.game).state, "reverted")
+        record = self.manager.apply(self.game, "dxgi.dll")
+        self.assertEqual(read_launch_options(self.config, "123")[1], record.applied)
+        self.assertEqual(self.manager.status(self.game).state, "configured")
+
+    def test_removing_reverted_options_only_forgets_the_record(self):
+        self.manager.apply(self.game, "dxgi.dll")
+        self._revert()
+        self.manager.remove(self.game)
+        self.assertEqual(self.manager.status(self.game).state, "not-configured")
+        self.assertEqual(read_launch_options(self.config, "123")[1], "gamemoderun %command% -foo")
+
+    def test_hdr_can_be_left_out(self):
+        self.assertEqual(
+            build_launch_options("%command%", "dxgi.dll", hdr=False),
+            'WINEDLLOVERRIDES="dxgi=n,b" %command%',
+        )

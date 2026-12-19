@@ -10,15 +10,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
 
-from .models import Game
+from ..models import Game
+from .base import LaunchOptionConflict, LaunchOptionError, LaunchStatus, wine_overrides
 
-
-class LaunchOptionError(RuntimeError):
-    pass
-
-
-class LaunchOptionConflict(LaunchOptionError):
-    pass
+# Kept for callers that predate the shared launcher types.
+LaunchOptionStatus = LaunchStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,13 +27,7 @@ class LaunchOptionRecord:
     proxy: str
     arguments: tuple[str, ...] = ()
     version: int = 2
-
-
-@dataclass(frozen=True, slots=True)
-class LaunchOptionStatus:
-    state: str
-    current: str | None = None
-    record: LaunchOptionRecord | None = None
+    hdr: bool = True
 
 
 @dataclass(slots=True)
@@ -246,17 +236,16 @@ def steam_config_paths(home: Path | None = None) -> list[Path]:
 
 
 def build_launch_options(
-    original: str | None, proxy: str, arguments: Iterable[str] = (),
+    original: str | None, proxy: str, arguments: Iterable[str] = (), hdr: bool = True,
 ) -> str:
     if original and re.search(r"(?:^|\s)WINEDLLOVERRIDES\s*=", original, re.IGNORECASE):
         raise LaunchOptionConflict(
             "This game already has a WINEDLLOVERRIDES launch option. Manage it manually so ShaderDeck does not overwrite a custom DLL configuration."
         )
-    stem = Path(proxy).stem
-    override = f'WINEDLLOVERRIDES="{stem}=n,b"'
+    override = f'WINEDLLOVERRIDES="{wine_overrides(proxy)}"'
     existing = (original or "").strip()
     required_environment: list[str] = []
-    for name in ("PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR"):
+    for name in ("PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR") if hdr else ():
         match = re.search(rf"(?:^|\s){name}\s*=\s*([^\s]+)", existing, re.IGNORECASE)
         if match and match.group(1) != "1":
             raise LaunchOptionConflict(
@@ -276,6 +265,16 @@ def build_launch_options(
 
 
 class SteamLaunchOptionManager:
+    store = "steam"
+    display_name = "Steam"
+    process_names = ("steam",)
+
+    def supports(self, game: Game) -> bool:
+        return game.store.casefold() == "steam" and bool(game.app_id)
+
+    def record(self, game: Game) -> LaunchOptionRecord | None:
+        return self._records().get(game.id)
+
     def __init__(self, state_path: Path, config_paths: Iterable[Path] | None = None):
         self.state_path = state_path
         self._config_paths = list(config_paths) if config_paths is not None else None
@@ -347,7 +346,13 @@ class SteamLaunchOptionManager:
             return LaunchOptionStatus("unavailable", record=record)
         if not record:
             return LaunchOptionStatus("not-configured", current)
-        return LaunchOptionStatus("configured" if current == record.applied else "changed", current, record)
+        if current == record.applied:
+            return LaunchOptionStatus("configured", current, record)
+        if current == record.original:
+            # Steam rewrites localconfig.vdf from memory when it exits, which
+            # silently undoes edits made while it was running.
+            return LaunchOptionStatus("reverted", current, record)
+        return LaunchOptionStatus("changed", current, record)
 
     @staticmethod
     def _write(path: Path, text: str) -> None:
@@ -367,7 +372,7 @@ class SteamLaunchOptionManager:
                 pass
 
     def apply(
-        self, game: Game, proxy: str, arguments: Iterable[str] = (),
+        self, game: Game, proxy: str, arguments: Iterable[str] = (), hdr: bool = True,
     ) -> LaunchOptionRecord:
         app_id = self._validate(game)
         records = self._records()
@@ -375,19 +380,19 @@ class SteamLaunchOptionManager:
         path = Path(previous.config_path) if previous else self._find_config(app_id)
         text = path.read_text(encoding="utf-8")
         _exists, current = read_launch_options(path, app_id)
-        if previous and current != previous.applied:
+        if previous and current not in (previous.applied, previous.original):
             raise LaunchOptionConflict(
                 "Steam launch options changed outside ShaderDeck. They were left untouched; remove or reconcile the external change manually first."
             )
         original = previous.original if previous else current
         arguments = tuple(arguments)
-        applied = build_launch_options(original, proxy, arguments)
+        applied = build_launch_options(original, proxy, arguments, hdr)
         backup = path.with_name(path.name + ".shaderdeck-backup")
         if not backup.exists():
             shutil.copy2(path, backup)
         self._write(path, _set_launch_options(text, app_id, applied))
         record = LaunchOptionRecord(
-            game.id, app_id, str(path), original, applied, proxy, arguments,
+            game.id, app_id, str(path), original, applied, proxy, arguments, hdr=hdr,
         )
         records[game.id] = record
         self._save(records)
@@ -402,6 +407,10 @@ class SteamLaunchOptionManager:
         path = Path(record.config_path)
         text = path.read_text(encoding="utf-8")
         _exists, current = read_launch_options(path, record.app_id)
+        if current == record.original:
+            del records[game.id]
+            self._save(records)
+            return
         if current != record.applied:
             raise LaunchOptionConflict(
                 "Steam launch options changed outside ShaderDeck. They were left untouched to protect your custom arguments."

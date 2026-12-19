@@ -1,11 +1,46 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#8b5cf6"/>
-      <stop offset="1" stop-color="#22d3ee"/>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a5fb4"/>
+      <stop offset="0.45" stop-color="#9141ac"/>
+      <stop offset="0.8" stop-color="#e66100"/>
+      <stop offset="1" stop-color="#f6d32d"/>
     </linearGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f9f06b"/>
+      <stop offset="1" stop-color="#ffa348"/>
+    </linearGradient>
+    <linearGradient id="flat" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9a9996"/>
+      <stop offset="1" stop-color="#deddda"/>
+    </linearGradient>
+    <clipPath id="before"><path d="M35 29h30l-24 62h-6z"/></clipPath>
+    <clipPath id="screen"><rect x="35" y="29" width="58" height="62" rx="5"/></clipPath>
   </defs>
-  <rect x="8" y="8" width="112" height="112" rx="28" fill="#171426"/>
-  <path d="M32 37h64L75 62h24L49 94l15-25H35z" fill="url(#g)"/>
+  <!-- back cards -->
+  <g transform="rotate(-14 64 112)">
+    <rect x="30" y="22" width="68" height="86" rx="10" fill="#613583"/>
+    <rect x="30" y="18" width="68" height="86" rx="10" fill="#c061cb"/>
+  </g>
+  <g transform="rotate(12 64 112)">
+    <rect x="30" y="22" width="68" height="86" rx="10" fill="#1c71d8"/>
+    <rect x="30" y="18" width="68" height="86" rx="10" fill="#62a0ea"/>
+  </g>
+  <!-- front card -->
+  <rect x="28" y="26" width="72" height="88" rx="10" fill="#9a9996"/>
+  <rect x="28" y="22" width="72" height="88" rx="10" fill="#f6f5f4"/>
+  <g clip-path="url(#screen)">
+    <rect x="35" y="29" width="58" height="62" fill="url(#sky)"/>
+    <circle cx="64" cy="72" r="13" fill="url(#sun)"/>
+    <path d="M35 91V74l14-13 11 10 12-16 21 20v16z" fill="#3d3846"/>
+    <path d="M35 91V82l18-9 14 7 10-5 16 7v9z" fill="#241f31"/>
+    <g clip-path="url(#before)">
+      <rect x="35" y="29" width="58" height="62" fill="url(#flat)"/>
+      <circle cx="64" cy="72" r="13" fill="#f6f5f4"/>
+      <path d="M35 91V74l14-13 11 10 12-16 21 20v16z" fill="#5e5c64"/>
+      <path d="M35 91V82l18-9 14 7 10-5 16 7v9z" fill="#3d3846"/>
+    </g>
+    <path d="M65 29 41 91" stroke="#ffffff" stroke-width="2.5"/>
+  </g>
+  <rect x="35" y="97" width="58" height="6" rx="3" fill="#deddda"/>
 </svg>
-

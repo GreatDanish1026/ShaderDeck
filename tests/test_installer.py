@@ -10,7 +10,7 @@ from shaderdeck.installer import (
     FileConflict, InstallError, InstallStore, Installer, is_newer_version,
     pe_architecture,
 )
-from shaderdeck.models import Game, GameInstall, LumaMod, RenoDxMod
+from shaderdeck.models import Game, GameInstall, LumaMod, ManagedFile, RenoDxMod
 
 
 def _pe(path: Path, architecture: int = 64) -> Path:
@@ -283,15 +283,110 @@ class InstallerTests(unittest.TestCase):
         installer.set_peak_nits(game.id, 1200)
 
         content = ini.read_text()
-        self.assertIn("ToneMapPeakNits =1200", content)
+        self.assertIn("ToneMapPeakNits = 1200", content)
         self.assertIn("ToneMapUINits=203", content)
         self.assertNotIn("ToneMapPeakNits = 800", content)
 
+    def test_peak_nits_uses_the_addons_spelling_and_the_default(self):
+        exe, game, installer = self._setup()
+        installer.default_peak_nits = 1800
+        installer.install_reshade(game, archive=_archive(self.root / "reshade.exe"), version="6.9.0")
+        addon = self.root / "renodx-unityengine.addon64"
+        addon.write_bytes(b"\0toneMapPeakNits\0")
+        installer.install_renodx_file(game, RenoDxMod("Unity", None), addon)
+        content = (exe.parent / "ReShade.ini").read_text()
+        self.assertIn("[renodx-preset1]\ntoneMapPeakNits=1800", content)
+        self.assertNotIn("ToneMapPeakNits", content)
+        self.assertIsNone(installer.store.get(game.id).peak_nits)
+        installer.set_peak_nits(game.id, 900)
+        self.assertEqual(installer.store.get(game.id).peak_nits, 900)
+        self.assertIn("toneMapPeakNits=900", (exe.parent / "ReShade.ini").read_text())
+
+    def test_luma_peak_nits_in_both_formats(self):
+        exe, game, installer = self._setup()
+        installer.install_reshade(game, archive=_archive(self.root / "reshade.exe"), version="6.9.0")
+        install = installer.store.get(game.id)
+        luma_addon = exe.parent / "Luma-Game.addon64"
+        luma_addon.write_bytes(b"luma")
+        install.files.append(ManagedFile(str(luma_addon), "luma", hashlib.sha256(b"luma").hexdigest(), None))
+        install.luma_name = "Game"
+        installer.store.save(install)
+        installer.set_peak_nits(game.id, 1100)
+        self.assertIn("[Luma]\nScenePeakWhite=1100", (exe.parent / "ReShade.ini").read_text())
+        self.assertTrue(installer.verify(game.id).healthy)
+
+        exe2, game2, installer2 = self._setup("game2")
+        exe2 = _pe(self.root / "game2/Game.exe")
+        standalone = exe2.parent / "Luma.dll"
+        standalone.write_bytes(b"luma")
+        install2 = GameInstall(game2.id, game2.name, str(exe2), luma_name="Game",
+                               files=[ManagedFile(str(standalone), "luma", hashlib.sha256(b"luma").hexdigest(), None)])
+        installer.store.save(install2)
+        count, failures = installer.apply_peak_nits_everywhere(1300)
+        self.assertEqual((count, failures), (2, []))
+        toml = exe2.parent / "Luma.toml"
+        self.assertEqual(toml.read_text(), "[Luma]\nScenePeakWhite = 1300\n")
+        managed = [item.path for item in installer.store.get(game2.id).files]
+        self.assertIn(str(toml), managed)
+        installer.remove_component(game2.id, "luma")
+        self.assertFalse(toml.exists())
+
+    def test_conflicts_name_every_file_and_edits(self):
+        from shaderdeck.installer import Conflict
+        exe, game, installer = self._setup()
+        installer.install_reshade(game, archive=_archive(self.root / "reshade.exe"), version="6.9.0")
+        ini = exe.parent / "ReShade.ini"
+        ini.write_text(ini.read_text() + "\n[OVERLAY]\nKeyOverlay=36\n")
+        addon = self.root / "renodx-game.addon64"
+        addon.write_bytes(b"renodx")
+        (exe.parent / addon.name).write_bytes(b"someone else's")
+        with self.assertRaises(FileConflict) as caught:
+            installer._preflight_all([exe.parent / addon.name, ini], installer.store.get(game.id), False)
+        # Settings files are backed up without asking, so only the add-on is named.
+        self.assertEqual(caught.exception.conflicts, [Conflict(exe.parent / addon.name, False)])
+        (exe.parent / "other.fx").write_bytes(b"x")
+        with self.assertRaises(FileConflict) as caught:
+            installer._preflight_all([exe.parent / addon.name, ini, exe.parent / "other.fx"],
+                                     installer.store.get(game.id), False)
+        self.assertEqual([c.path.name for c in caught.exception.conflicts], [addon.name, "other.fx"])
+        self.assertEqual(installer.edited_files(game.id, "reshade"), [ini])
+        self.assertEqual(installer.edited_files(game.id, "renodx"), [])
+
+    def test_reset_renodx_settings_replaces_old_values(self):
+        prefix = self.root / "prefix"
+        (prefix / "drive_c/users/steamuser").mkdir(parents=True)
+        exe = _pe(self.root / "game/MyProject/Binaries/Win64/MyProject-Win64-Shipping.exe")
+        game = Game("steam:11", "My Unreal Game", "Steam", self.root / "game", exe,
+                    prefix=prefix, executables=[exe], engine="Unreal Engine 4/5")
+        installer = Installer(self.root / "cache", InstallStore(self.root / "state.json"))
+        installer.install_reshade(game, archive=_archive(self.root / "reshade.exe"), version="6.9.0")
+        addon = self.root / "renodx-ue-extended.addon64"
+        addon.write_bytes(b"\0ToneMapPeakNits\0")
+        mod = RenoDxMod("UE Extended (generic)", None)
+        installer.install_renodx_file(game, mod, addon)
+        installer.set_peak_nits(game.id, 1400)
+        ini = exe.parent / "ReShade.ini"
+        expected = installer.renodx_ini_plan(game, mod, exe.parent / addon.name).defaults
+        key, value = next(iter(expected.items()))
+        ini.write_text(ini.read_text().replace(f"{key}={value}", f"{key}=old") + "\n[OVERLAY]\nKeyOverlay=36\n")
+
+        installer.reset_renodx_settings(game, mod)
+        content = ini.read_text()
+        self.assertIn(f"{key}={value}", content)
+        self.assertNotIn(f"{key}=old", content)
+        self.assertIn("KeyOverlay=36", content)
+        self.assertIn("ToneMapPeakNits=1400", content)
+        self.assertTrue(installer.verify(game.id).healthy)
+
+        other_exe, other_game, other = self._setup("plain")
+        with self.assertRaisesRegex(InstallError, "Install RenoDX first"):
+            other.reset_renodx_settings(other_game, mod)
+
     def test_peak_nits_range_is_validated(self):
         _exe, game, installer = self._setup()
-        with self.assertRaisesRegex(InstallError, "48 and 4000"):
+        with self.assertRaisesRegex(InstallError, "48 and 10000"):
             installer._configure_peak_nits(
-                GameInstall(game.id, game.name, str(game.executable)), 4001,
+                GameInstall(game.id, game.name, str(game.executable)), 10001,
             )
 
     def test_ue_extended_configures_reshade_and_proton_engine_ini(self):
@@ -315,7 +410,7 @@ class InstallerTests(unittest.TestCase):
         reshade = (exe.parent / "ReShade.ini").read_text()
         self.assertIn("[renodx]", reshade)
         self.assertIn("Set_Path=0", reshade)
-        self.assertIn("Upgrade_R10G10B10A2_UNORM=0", reshade)
+        self.assertIn("Upgrade_R10G10B10A2_UNORM=\n", reshade)
         engine_ini = prefix / "drive_c/users/steamuser/AppData/Local/MyProject/Saved/Config/Windows/Engine.ini"
         self.assertIn("r.HDR.EnableHDROutput=1", engine_ini.read_text())
         self.assertIn("r.LUT.UpdateEveryFrame=1", engine_ini.read_text())
@@ -360,7 +455,7 @@ class InstallerTests(unittest.TestCase):
         installer.remove_component(game.id, "renodx")
         self.assertEqual(engine_ini.read_text(), original_engine)
 
-    def test_ue_extended_conflict_is_reported_before_partial_install(self):
+    def test_ue_extended_backs_up_the_games_engine_ini_without_asking(self):
         prefix = self.root / "prefix"
         exe = _pe(self.root / "game/Project/Binaries/Win64/Project.exe")
         game = Game("steam:ue", "Project", "Steam", self.root / "game", exe, prefix=prefix)
@@ -374,12 +469,27 @@ class InstallerTests(unittest.TestCase):
         addon = self.root / "renodx-ue-extended.addon64"
         addon.write_bytes(b"ue extended")
 
-        with self.assertRaises(FileConflict) as conflict:
-            installer.install_renodx_file(game, RenoDxMod("UE Extended", None), addon)
+        installer.install_renodx_file(game, RenoDxMod("UE Extended", None), addon)
+        self.assertIn("r.Custom=1", engine_ini.read_text())
+        backups = list(engine_ini.parent.glob("Engine.ini.shaderdeck-backup-*"))
+        self.assertEqual(len(backups), 1)
 
-        self.assertEqual(conflict.exception.path, engine_ini)
-        self.assertFalse((exe.parent / addon.name).exists())
-        self.assertNotIn("[renodx]", (exe.parent / "ReShade.ini").read_text())
+        # ReShade rewrites its ini as it runs; a reinstall neither asks nor piles up backups.
+        reshade_ini = exe.parent / "ReShade.ini"
+        reshade_ini.write_text(reshade_ini.read_text() + "\n[OVERLAY]\nKeyOverlay=36\n")
+        installer.install_renodx_file(game, RenoDxMod("UE Extended", None), addon)
+        installer.install_renodx_file(game, RenoDxMod("UE Extended", None), addon)
+        self.assertIn("KeyOverlay=36", reshade_ini.read_text())
+        self.assertLessEqual(len(list(exe.parent.glob("ReShade.ini.shaderdeck-backup-*"))), 1)
+        self.assertEqual(len(list(engine_ini.parent.glob("Engine.ini.shaderdeck-backup-*"))), 1)
+
+        installer.remove_component(game.id, "renodx")
+        self.assertEqual(engine_ini.read_text(), "[SystemSettings]\nr.Custom=1\n")
+        # The edited ReShade.ini goes back to ReShade with its edits, and no snapshot is left behind.
+        self.assertIn("KeyOverlay=36", reshade_ini.read_text())
+        owner = next(item for item in installer.store.get(game.id).files if Path(item.path) == reshade_ini)
+        self.assertEqual(owner.component, "reshade")
+        self.assertEqual(list(exe.parent.glob("ReShade.ini.shaderdeck-backup-*")), [])
 
     def test_named_renodx_mod_does_not_apply_ue_extended_configuration(self):
         exe, game, installer = self._setup()
@@ -413,7 +523,7 @@ class InstallerTests(unittest.TestCase):
             bundle.writestr("Luma-Prey/Luma-Prey.addon64", b"luma addon")
             bundle.writestr("Luma-Prey/Luma.ini", b"[Luma]")
             bundle.writestr("Luma-Prey/Licenses/Luma_LICENSE.md", b"license")
-        installer._download = lambda _url, destination: Path(archive)  # type: ignore[method-assign]
+        installer._download = lambda _url, destination, _label="files": Path(archive)  # type: ignore[method-assign]
         mod = LumaMod("Prey", "https://example.test/Luma-Prey.zip")
         installer.install_luma(game, mod, release="release-1")
         self.assertEqual((exe.parent / "Luma-Prey.addon64").read_bytes(), b"luma addon")
@@ -592,7 +702,7 @@ class InstallerTests(unittest.TestCase):
         with zipfile.ZipFile(archive, "w") as bundle:
             bundle.writestr("Luma.addon64", b"verified")
         checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
-        installer._download = lambda _url, _destination: archive  # type: ignore[method-assign]
+        installer._download = lambda _url, _destination, _label="files": archive  # type: ignore[method-assign]
         installer.install_luma(
             game, LumaMod("Verified", "https://example.test/luma.zip", sha256=checksum),
         )
@@ -608,7 +718,7 @@ class InstallerTests(unittest.TestCase):
         with zipfile.ZipFile(second, "w") as bundle:
             bundle.writestr("Luma.addon64", b"version two")
         archives = iter((first, second))
-        installer._download = lambda _url, _destination: next(archives)  # type: ignore[method-assign]
+        installer._download = lambda _url, _destination, _label="files": next(archives)  # type: ignore[method-assign]
         mod = LumaMod("Game", "https://example.test/luma.zip")
         installer.install_luma(game, mod, release="one")
         installer.install_luma(game, mod, release="two")
@@ -622,7 +732,7 @@ class InstallerTests(unittest.TestCase):
         with zipfile.ZipFile(archive, "w") as bundle:
             bundle.writestr("Luma-BioShock Series.addon", b"luma")
             bundle.writestr("Luma/Settings.hlsl", b"settings")
-        installer._download = lambda _url, _destination: archive  # type: ignore[method-assign]
+        installer._download = lambda _url, _destination, _label="files": archive  # type: ignore[method-assign]
         mod = LumaMod("BioShock Remastered", "https://example.test/luma.zip")
         installer.install_luma(game, mod, release="one")
         installed_addon = exe.parent / "Luma-BioShock Series.addon"
@@ -637,7 +747,7 @@ class InstallerTests(unittest.TestCase):
         archive = self.root / "unsafe.zip"
         with zipfile.ZipFile(archive, "w") as bundle:
             bundle.writestr("../outside.dll", b"unsafe")
-        installer._download = lambda _url, destination: Path(archive)  # type: ignore[method-assign]
+        installer._download = lambda _url, destination, _label="files": Path(archive)  # type: ignore[method-assign]
         with self.assertRaises(Exception):
             installer.install_luma(game, LumaMod("Unsafe", "https://example.test/unsafe.zip"))
         self.assertFalse((self.root / "outside.dll").exists())
