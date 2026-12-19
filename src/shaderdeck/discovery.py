@@ -94,6 +94,7 @@ class DirectoryScan:
     unity: bool = False
     source_engine_dll: bool = False
     source_gameinfo: bool = False
+    re_engine: bool = False  # re_chunk_000.pak: every RE Engine game has it (as RHI checks)
 
 
 def scan_directory(directory: Path, limit: int = 250) -> DirectoryScan:
@@ -139,6 +140,8 @@ def scan_directory(directory: Path, limit: int = 250) -> DirectoryScan:
                     result.source_engine_dll = True
                 elif lower == "gameinfo.txt":
                     result.source_gameinfo = True
+                elif lower == "re_chunk_000.pak" and relative.count("/") < 1:
+                    result.re_engine = True
     except OSError:
         pass
     result.executables.sort(key=lambda path: executable_score(path, directory), reverse=True)
@@ -148,6 +151,8 @@ def scan_directory(directory: Path, limit: int = 250) -> DirectoryScan:
 def engine_from_scan(scan: DirectoryScan) -> str | None:
     if scan.unreal or any("win64-shipping" in path.name.casefold() for path in scan.executables):
         return "Unreal Engine 4/5"
+    if scan.re_engine:
+        return "RE Engine"
     if scan.unity:
         return "Unity"
     # Source 2 uses engine2.dll/gameinfo.gi and needs a different mod. Keep

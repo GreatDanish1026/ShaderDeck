@@ -34,6 +34,15 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   NVIDIA via `/sys/class/drm` vendor 0x10de, else pinned v3.3.5), `Installer.install_limiter` (component
   `"limiter"`, one per game: installing the other replaces it), `ui/sections/limiter.py`. Page component
   ids are `"limiter:<id>"`; RHI warning keys `relimiter`/`dc`.
+- `reframework.py` + `Installer.install_reframework`: REFramework nightly `dinput8.dll` for "RE Engine"
+  games (discovery: `re_chunk_000.pak` at the root). Installed automatically before ReShade/RenoDX/Luma/
+  a limiter when ReShade isn't installed yet (`status.needs_reframework_first`); survives ReShade removal
+  (`uninstall(keep=...)`); `ui/sections/reframework.py` (shown for RE Engine or when installed).
+- Extra DLLs: the launchers' `proxy` string may list several DLLs ("dxgi.dll,dinput8.dll" →
+  `WINEDLLOVERRIDES="dxgi,dinput8=n,b"`, Lutris one key each). `updates.launch_dlls(install, proxy)` adds
+  every managed file named in `SYSTEM_DLL_NAMES`; `GamePage.sync_launch_options()` re-applies managed
+  launch options when a DLL is added or removed. `Installer._claim_dll` refuses a DLL another component
+  owns.
 - `shaders.py`: 14 curated packs installed to `reshade-shaders/{Shaders,Textures}/<pack>/`.
 - `launchers/`: Steam (`localconfig.vdf`), Heroic (`GamesConfig/<app>.json`, key is the misspelled
   `enviromentOptions`), Lutris (`games/<configpath>.yml`). All add the DLL override plus
@@ -271,7 +280,8 @@ credit RHI and Scrungus in the About dialog and README.
 
 RHI now has about 80 shader packs and many "Extras". What each takes, and whether it fits Linux:
 
-**Prerequisites before any of these**
+**Prerequisites before any of these** (multi-DLL overrides and DLL ownership: DONE 2026-12-19 with
+REFramework; the generic per-component record is still open, components still get their own fields)
 - Launch options carry one DLL override (`proxy`). Every extra DLL (dinput8, winmm, version, d3d12…)
   needs its own `name=n,b` entry in `WINEDLLOVERRIDES` (Steam/Heroic/Lutris), so `launchers.apply`
   must take a list.

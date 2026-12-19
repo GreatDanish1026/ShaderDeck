@@ -103,6 +103,12 @@ class LaunchOptionTests(unittest.TestCase):
         with self.assertRaises(LaunchOptionConflict):
             build_launch_options('WINEDLLOVERRIDES="foo=n" %command%', "dxgi.dll")
 
+    def test_several_dlls(self):
+        self.assertEqual(
+            build_launch_options("", "dxgi.dll, dinput8.dll,DXGI.dll"),
+            'PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1 WINEDLLOVERRIDES="dxgi,dinput8=n,b" %command%',
+        )
+
     def test_arguments_without_command_are_kept(self):
         self.assertEqual(
             build_launch_options("-novid", "d3d9.dll"),

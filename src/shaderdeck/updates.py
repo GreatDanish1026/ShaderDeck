@@ -24,6 +24,24 @@ def installed_reshade_target(install: GameInstall) -> tuple[str, Path | None]:
     return "dxgi.dll", None
 
 
+# Windows DLL names Wine also ships as builtins. A mod file with one of these names beside the
+# game only loads if Wine prefers it ("n,b"), so each needs a WINEDLLOVERRIDES entry.
+SYSTEM_DLL_NAMES = PROXY_FILENAMES | {
+    "d3d12.dll", "dinput8.dll", "winmm.dll", "version.dll", "dbghelp.dll", "winhttp.dll",
+    "dsound.dll", "xinput1_3.dll", "xinput1_4.dll", "bink2w64.dll",
+}
+
+
+def launch_dlls(install: GameInstall | None, base_proxy: str) -> str:
+    """Every DLL the launcher must override, ReShade's first: "dxgi.dll,dinput8.dll"."""
+    names = [base_proxy.casefold()]
+    for item in install.files if install else ():
+        name = Path(item.path).name.casefold()
+        if name in SYSTEM_DLL_NAMES and name not in names:
+            names.append(name)
+    return ",".join(names)
+
+
 def artifact_update_state(
     stored_url: str | None, stored_release: str | None,
     current_url: str, current_release: str,

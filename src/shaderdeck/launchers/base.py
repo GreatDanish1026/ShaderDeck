@@ -50,9 +50,27 @@ MISSING = {"__shaderdeck_missing__": True}
 
 
 def proxy_override(proxy: str) -> tuple[str, str]:
-    """Return the Wine DLL override name and mode for a proxy DLL."""
-    stem = Path(proxy).stem
-    return stem, "n,b"
+    """Return the Wine DLL override name and mode for a proxy DLL (the first, if several)."""
+    return override_stems(proxy)[0], "n,b"
+
+
+def override_stems(proxy: str) -> list[str]:
+    """DLL stems from a proxy string, which may list several DLLs: "dxgi.dll,dinput8.dll".
+
+    Every DLL a mod puts beside the game (ReShade's proxy, REFramework's dinput8…) needs
+    Wine to prefer the native file, or Proton loads its builtin and ignores the mod.
+    """
+    stems: list[str] = []
+    for name in proxy.split(","):
+        stem = Path(name.strip()).stem
+        if stem and stem.casefold() not in (item.casefold() for item in stems):
+            stems.append(stem)
+    return stems or ["dxgi"]
+
+
+def wine_overrides(proxy: str) -> str:
+    """The WINEDLLOVERRIDES value: "dxgi,dinput8=n,b"."""
+    return ",".join(override_stems(proxy)) + "=n,b"
 
 
 def atomic_write(path: Path, text: str) -> None:

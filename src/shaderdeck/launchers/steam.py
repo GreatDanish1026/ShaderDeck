@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Iterable
 
 from ..models import Game
-from .base import LaunchOptionConflict, LaunchOptionError, LaunchStatus
+from .base import LaunchOptionConflict, LaunchOptionError, LaunchStatus, wine_overrides
 
 # Kept for callers that predate the shared launcher types.
 LaunchOptionStatus = LaunchStatus
@@ -242,8 +242,7 @@ def build_launch_options(
         raise LaunchOptionConflict(
             "This game already has a WINEDLLOVERRIDES launch option. Manage it manually so ShaderDeck does not overwrite a custom DLL configuration."
         )
-    stem = Path(proxy).stem
-    override = f'WINEDLLOVERRIDES="{stem}=n,b"'
+    override = f'WINEDLLOVERRIDES="{wine_overrides(proxy)}"'
     existing = (original or "").strip()
     required_environment: list[str] = []
     for name in ("PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR") if hdr else ():

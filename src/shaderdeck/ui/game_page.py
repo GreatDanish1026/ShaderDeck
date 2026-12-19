@@ -11,19 +11,21 @@ from ..api_detection import GraphicsApiDetection, detect_graphics_api
 from ..installer import FileConflict, InstallError, pe_architecture
 from ..launchers import LaunchOptionError
 from ..manifest import recommendation_for
+from .. import net, reframework
 from ..limiters import Limiter, limiter_for, release_tag
 from ..models import Game, GameInstall, InstallHealth
 from ..rules import GameRules, rules_executable
 from ..safe_launch import game_process_running, launch_uri
 from ..status import (
     ModMatch, callout_text, install_blocked_reason, install_warnings, is_source_fallback, match_luma_mod,
-    match_renodx, next_repair_component, quick_setup_offers_renodx,
+    match_renodx, needs_reframework_first, next_repair_component, quick_setup_offers_renodx,
 )
-from ..updates import installed_reshade_target
+from ..updates import installed_reshade_target, launch_dlls
 from ..vulkan import VULKAN_PROXY
 from .sections.addons import LumaRow, RenoDXRow
 from .sections.launch import LaunchGroup
 from .sections.limiter import LimiterRow
+from .sections.reframework import ReFrameworkRow
 from .sections.maintenance import MaintenanceGroup
 from .sections.reshade import ReShadeRow
 from .sections.shaders import ShaderPacksRow
@@ -41,7 +43,8 @@ API_CHOICES = [
     ("OpenGL", "opengl32.dll"),
     ("Vulkan (experimental)", VULKAN_PROXY),
 ]
-COMPONENT_NAMES = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "Frame limiter"}
+COMPONENT_NAMES = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "Frame limiter",
+                   "reframework": "REFramework"}
 
 
 def install_limiter(services, state, game: Game, limiter: Limiter, allow_backup: bool,
@@ -54,6 +57,16 @@ def install_limiter(services, state, game: Game, limiter: Limiter, allow_backup:
     if release is None and game.executable:
         release = state.artifact_versions.get(limiter.url(pe_architecture(game.executable)))
     return services.installer.install_limiter(game, limiter, allow_backup, release, version=version)
+
+
+def install_reframework(services, state, game: Game, allow_backup: bool, release: str | None = None) -> object:
+    """Install REFramework (blocking), recording its nightly build number when GitHub reports one."""
+    try:
+        version = reframework.short_tag(net.github_latest_tag(reframework.REPO))
+    except OSError:
+        version = None
+    release = release or state.artifact_versions.get(reframework.URL)
+    return services.installer.install_reframework(game, allow_backup, release, version=version)
 
 
 def install_reshade_channel(services, state, game: Game, proxy: str, channel: str, allow_backup: bool) -> object:
@@ -135,7 +148,9 @@ class GamePage(Gtk.Box):
         self.luma_row = LumaRow(self)
         self.limiter_row = LimiterRow(self)
         self.shaders_row = ShaderPacksRow(self)
-        for row in (self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row, self.shaders_row):
+        self.reframework_row = ReFrameworkRow(self)
+        for row in (self.reframework_row, self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row,
+                    self.shaders_row):
             self.mods_group.add(row)
         content.append(self.mods_group)
 
@@ -242,10 +257,10 @@ class GamePage(Gtk.Box):
         install = self.install
         source = bool(install and "Source Engine (generic" in (install.renodx_name or ""))
         if source:
-            return "d3d9.dll", ("-insecure",)
+            return launch_dlls(install, "d3d9.dll"), ("-insecure",)
         if install and install.reshade_version:
-            return installed_reshade_target(install)[0], ()
-        return self.selected_proxy(), ()
+            return launch_dlls(install, installed_reshade_target(install)[0]), ()
+        return launch_dlls(install, self.selected_proxy()), ()
 
     def installed_proxy(self) -> str | None:
         install = self.install
@@ -358,6 +373,9 @@ class GamePage(Gtk.Box):
         for match, component in ((self.renodx, "renodx"), (self.luma, "luma")):
             if match.mod and match.mod.url:
                 self.window.ensure_artifact_version(match.mod.url, self.game.id, component)
+        install = self.install
+        if self.game.engine == reframework.ENGINE or (install and install.reframework_name):
+            self.window.ensure_artifact_version(reframework.URL, self.game.id, "reframework")
         limiter_url = self.limiter_url()
         if limiter_url:
             self.window.ensure_artifact_version(limiter_url, self.game.id, "limiter")
@@ -490,7 +508,8 @@ class GamePage(Gtk.Box):
         install = self.install
         self.actions.lookup_action("remove-all").set_enabled(bool(install and install.files) and not self.busy and not self.safe_active)
         self._refresh_setup(install)
-        for section in (self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row, self.shaders_row,
+        for section in (self.reframework_row, self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row,
+                        self.shaders_row,
                         self.launch_group, self.maintenance_group):
             section.refresh()
         self.mods_group.set_sensitive(not self.safe_active)
@@ -505,6 +524,8 @@ class GamePage(Gtk.Box):
         if not show:
             return
         steps = ["ReShade with add-on support"]
+        if needs_reframework_first(game, install, "reshade"):
+            steps.insert(0, "REFramework")
         mod = self.renodx.mod if quick_setup_offers_renodx(self.rules, self.renodx) else None
         if mod:
             steps.append(f"the {mod.name} RenoDX add-on" if not self.renodx.generic else "the generic engine HDR add-on")
@@ -544,6 +565,8 @@ class GamePage(Gtk.Box):
             current = self.install.limiter_id if self.install else None
             if current and current != limiter.id:
                 extra += f" {limiter.name} replaces {self.limiter(current).name}: only one limiter can be installed."
+        if needs_reframework_first(self.game, self.install, component):
+            extra += " REFramework (dinput8.dll) is installed first: RE Engine games need it before ReShade."
         reshade_comes_along = bool(limiter and not (self.install and self.install.reshade_version))
         if self.selected_proxy() == VULKAN_PROXY and (component in ("reshade", "renodx") or reshade_comes_along):
             extra += (" Vulkan support is experimental: ShaderDeck installs the official Vulkan loader beside the game "
@@ -554,7 +577,7 @@ class GamePage(Gtk.Box):
             return
         install = self.install
         warnings = install_warnings(self.rules, limiter.rules_key if limiter else component,
-                                    bool(install and install.reshade_version))
+                                    bool(install and install.reshade_version) or component == "reframework")
         body = "ReShade add-ons, RenoDX and Luma can trigger anti-cheat. Don't use them in protected online games." + extra
         run = lambda: self.run_install(component, local_file=local_file, then=then)  # noqa: E731
         if warnings:
@@ -592,9 +615,17 @@ class GamePage(Gtk.Box):
             return
         name = limiter.name if limiter else COMPONENT_NAMES.get(component, component)
         label = f"ReShade and {name}" if needs_reshade else name
+        reframework_first = needs_reframework_first(game, install, component)
+        if reframework_first:
+            label = f"REFramework, {label}" if needs_reshade else f"REFramework and {label}"
+        changes_dlls = reframework_first or component == "reframework"
         self.set_busy(True, f"Installing {label}…")
 
         def work() -> object:
+            if reframework_first or component == "reframework":
+                result = install_reframework(self.services, self.state, game, allow_backup)
+                if component == "reframework":
+                    return result
             if component == "reshade":
                 return self._install_reshade(game, proxy, channel, allow_backup)
             if limiter:
@@ -622,13 +653,16 @@ class GamePage(Gtk.Box):
             if component == "renodx" and is_source_fallback(renodx_mod):  # type: ignore[arg-type]
                 if self.services.launchers.backend(game):
                     try:
-                        self.services.launchers.apply(game, "d3d9.dll", ("-insecure",), self.launch_group.hdr_enabled())
+                        self.services.launchers.apply(game, launch_dlls(self.install, "d3d9.dll"), ("-insecure",),
+                                                      self.launch_group.hdr_enabled())
                     except Exception as error:  # noqa: BLE001
                         note = f"Add-on installed, but launch options need attention: {error}"
                 else:
                     note = "Source add-on installed. Add -insecure in your launcher and stay off protected servers."
             self.after_change()
             self.window.toast(note or f"{label} installed")
+            if changes_dlls:
+                self.sync_launch_options()
             if then:
                 then()
 
@@ -670,6 +704,8 @@ class GamePage(Gtk.Box):
                 self.renodx_row.install()
             else:
                 self.window.error("The installed RenoDX add-on is no longer in the catalog, so it can't be repaired automatically.")
+        elif component == "reframework":
+            self.confirm_install("reframework")
         elif component == "limiter":
             install = self.install
             if install and install.limiter_id:
@@ -723,6 +759,17 @@ class GamePage(Gtk.Box):
                 confirm(self.window, f"{name} is running", launchers.running_note(game), "Apply", apply)
 
         run_in_background(lambda: launchers.launcher_running(game), check_running)
+
+    def sync_launch_options(self) -> None:
+        """After a mod adds or drops a DLL, update launch options ShaderDeck already manages."""
+        game = self.game
+        if not game or not self.services.launchers.backend(game):
+            return
+        status = self.services.launchers.status(game)
+        record = status.record
+        proxy, arguments = self.desired_launch()
+        if status.state == "configured" and record and (record.proxy != proxy or tuple(record.arguments) != arguments):
+            self.apply_launch_options()
 
     def remove_launch_options(self) -> None:
         game = self.game
@@ -785,13 +832,16 @@ class GamePage(Gtk.Box):
         if source and component in (None, "reshade", "renodx") and self.services.launchers.backend(game):
             try:
                 if component == "renodx":
-                    self.services.launchers.apply(game, "d3d9.dll", (), self.launch_group.hdr_enabled())
+                    self.services.launchers.apply(game, launch_dlls(self.install, "d3d9.dll"), (),
+                                                  self.launch_group.hdr_enabled())
                 else:
                     self.services.launchers.remove(game)
             except Exception as error:  # noqa: BLE001
                 note = f"Files removed, but launch options need attention: {error}"
         self.after_change()
         self.window.toast(note or (f"{COMPONENT_NAMES.get(component or '', 'Mods')} removed" if component else "All mods removed"))
+        if component == "reframework":
+            self.sync_launch_options()
 
     # -- Launch -----------------------------------------------------------------
     def play(self) -> None:

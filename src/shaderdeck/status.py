@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .installer import is_newer_version
-from .launchers.base import LaunchStatus
+from .launchers.base import LaunchStatus, override_stems, wine_overrides
 from .models import Game, GameInstall, InstallHealth, LumaMod, RenoDxMod
 from .reshade_channels import NightlyBuild
 
@@ -177,7 +177,7 @@ def launch_view(
     if state == "unsupported":
         return ComponentView(
             "Manual", NEUTRAL,
-            f"Add WINEDLLOVERRIDES=\"{desired_proxy.removesuffix('.dll')}=n,b\" to this game's launcher settings.",
+            f"Add WINEDLLOVERRIDES=\"{wine_overrides(desired_proxy)}\" to this game's launcher settings.",
         )
     if state == "unavailable":
         return ComponentView(
@@ -200,7 +200,9 @@ def launch_view(
         )
     extras = " Source HDR also adds -insecure, which disables VAC." if desired_arguments else ""
     hdr_text = "PROTON_ENABLE_WAYLAND=1 and PROTON_ENABLE_HDR=1" if hdr else "Proton Wayland/HDR variables not added"
-    override = f"{desired_proxy.removesuffix('.dll')} override"
+    stems = override_stems(desired_proxy)
+    override = (f"{stems[0]} override" if len(stems) == 1
+                else f"{', '.join(stems[:-1])} and {stems[-1]} overrides")
     if state == "configured":
         record = status.record
         needs_update = bool(record and (
@@ -355,3 +357,32 @@ def limiter_choice_action(install: GameInstall | None, limiter_id: str, game_rea
     if installed:
         return "Switch", game_ready
     return ("Install with ReShade" if needs_reshade else "Install"), game_ready
+
+
+# -- REFramework ------------------------------------------------------------------------------
+def reframework_view(
+    game: Game, install: GameInstall | None, health: InstallHealth | None, latest_release: str | None,
+) -> ComponentView:
+    """REFramework's row: offered on RE Engine games, and on any game where it is installed."""
+    from .reframework import URL
+
+    if install and install.reframework_name:
+        name = install.reframework_name
+        if _needs_repair(health, "reframework"):
+            return ComponentView("Repair needed", ERROR, name, "Repair", game.is_ready, removable=True)
+        if artifact_update_available(install, "reframework", URL, latest_release):
+            return ComponentView("New build", ACCENT, name, "Update", game.is_ready, removable=True)
+        return ComponentView("Installed", SUCCESS, f"{name} · dinput8.dll", None, False, removable=True)
+    reshade_installed = bool(install and install.reshade_version)
+    subtitle = ("RE Engine games need it before ReShade. Installing ReShade or a mod adds it automatically."
+                if not reshade_installed else "RE Engine games need it alongside ReShade.")
+    return ComponentView("Recommended", ACCENT, subtitle, "Install", game.is_ready)
+
+
+def needs_reframework_first(game: Game, install: GameInstall | None, component: str) -> bool:
+    """RHI installs REFramework before ReShade in RE Engine games; so does ShaderDeck."""
+    if game.engine != "RE Engine" or (install and install.reframework_name):
+        return False
+    reshade_installed = bool(install and install.reshade_version)
+    return component in ("reshade", "renodx", "luma") or component.startswith("limiter:") \
+        if not reshade_installed else False

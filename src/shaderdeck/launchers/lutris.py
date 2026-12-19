@@ -7,7 +7,7 @@ from typing import Any
 from ..models import Game
 from .base import (
     MISSING, DocumentLaunchManager, LaunchOptionConflict, LaunchOptionError,
-    append_arguments, proxy_override,
+    append_arguments, override_stems, wine_overrides,
 )
 
 try:  # PyYAML ships with Lutris itself and on most gaming distributions.
@@ -37,18 +37,19 @@ class LutrisLaunchManager(DocumentLaunchManager):
         self, document: dict[str, Any], game: Game, proxy: str,
         arguments: tuple[str, ...], hdr: bool,
     ) -> dict[tuple[str, ...], Any]:
-        stem, mode = proxy_override(proxy)
-        existing = self.get(document, ("wine", "overrides", stem))
-        if existing != MISSING and existing not in (mode, "n,b", "native,builtin"):
-            raise LaunchOptionConflict(
-                f"Lutris already overrides {stem} as '{existing}'. ShaderDeck left that DLL override untouched."
-            )
+        stems, mode = override_stems(proxy), "n,b"
+        for stem in stems:
+            existing = self.get(document, ("wine", "overrides", stem))
+            if existing != MISSING and existing not in (mode, "native,builtin"):
+                raise LaunchOptionConflict(
+                    f"Lutris already overrides {stem} as '{existing}'. ShaderDeck left that DLL override untouched."
+                )
         env = self.get(document, ("system", "env"))
         if isinstance(env, dict) and env.get("WINEDLLOVERRIDES"):
             raise LaunchOptionConflict(
                 "This game already sets WINEDLLOVERRIDES in Lutris. Manage it manually so ShaderDeck does not overwrite a custom DLL configuration."
             )
-        wanted: dict[tuple[str, ...], Any] = {("wine", "overrides", stem): mode}
+        wanted: dict[tuple[str, ...], Any] = {("wine", "overrides", stem): mode for stem in stems}
         if hdr:
             for name in ("PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR"):
                 current = self.get(document, ("system", "env", name))

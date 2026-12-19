@@ -16,6 +16,7 @@ from ..drop_imports import (
 )
 from ..installer import InstallError, is_newer_version, pe_architecture, remote_artifact_version
 from ..limiters import limiter_for
+from .. import reframework
 from ..manifest import GameManifest
 from ..models import Game, LumaMod, RenoDxMod
 from ..reshade_channels import NightlyBuild
@@ -23,7 +24,7 @@ from ..safe_launch import SafeLaunchError, game_process_running, launch_uri
 from ..services import Services
 from ..shaders import PACKS_BY_ID
 from ..updates import artifact_update_state, installed_reshade_target, resolve_luma, resolve_renodx
-from .game_page import GamePage, install_limiter, install_reshade_channel
+from .game_page import GamePage, install_limiter, install_reframework, install_reshade_channel
 from .library import Library
 from .mod_browser import ModBrowser
 from .state import CACHE_SECONDS, AppState, PendingUpdate
@@ -442,6 +443,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                 if install.luma_name:
                     luma = resolve_luma(manifest, game, luma_mods)
                     components.append(("luma", luma.url if luma else None, luma))
+                if install.reframework_name:
+                    components.append(("reframework", reframework.URL, None))
                 if install.limiter_id and game.executable:
                     try:
                         limiter = limiter_for(install.limiter_id, nvidia)
@@ -544,6 +547,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                         services.installer.install_renodx_setup(update.game, update.mod, proxy, release=update.available)
                     elif update.component == "luma" and isinstance(update.mod, LumaMod):
                         services.installer.install_luma(update.game, update.mod, release=update.available)
+                    elif update.component == "reframework":
+                        install_reframework(services, state, update.game, False, release=update.available)
                     elif update.component == "limiter" and install.limiter_id:
                         limiter = limiter_for(install.limiter_id, state.nvidia_gpu)
                         install_limiter(services, state, update.game, limiter, False, release=update.available)

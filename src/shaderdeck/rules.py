@@ -339,7 +339,7 @@ class RuleSet:
         warnings: dict[str, str] = {}
         install_warnings = get("installWarnings")
         if isinstance(install_warnings, dict):
-            for component in ("reshade", "renodx", "luma", "relimiter", "dc"):
+            for component in ("reshade", "renodx", "luma", "relimiter", "dc", "reframework"):
                 text = _text(install_warnings.get(component))
                 if text:
                     warnings[component] = text

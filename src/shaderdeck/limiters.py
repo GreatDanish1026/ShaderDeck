@@ -88,12 +88,7 @@ def release_tag(limiter: Limiter, timeout: float = 15) -> str | None:
     """The release a download resolves to, from the /releases/latest redirect (no API call)."""
     if limiter.tag:
         return None if limiter.tag == "latest" else limiter.tag
-    request = urllib.request.Request(
-        f"https://github.com/{limiter.repo}/releases/latest", headers={"User-Agent": net.USER_AGENT},
-        method="HEAD",
-    )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return tag_from_url(response.geturl())
+    return net.github_latest_tag(limiter.repo, timeout)
 
 
 def tag_from_url(url: str) -> str | None:

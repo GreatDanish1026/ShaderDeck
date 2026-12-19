@@ -8,7 +8,7 @@ from typing import Any
 from ..models import Game
 from .base import (
     MISSING, DocumentLaunchManager, LaunchOptionConflict, LaunchOptionError,
-    append_arguments, proxy_override,
+    append_arguments, override_stems, wine_overrides,
 )
 
 # Heroic spells this key without the second "n"; it must match exactly.
@@ -79,13 +79,12 @@ class HeroicLaunchManager(DocumentLaunchManager):
         arguments: tuple[str, ...], hdr: bool,
     ) -> dict[tuple[str, ...], Any]:
         app = game.app_id or ""
-        stem, mode = proxy_override(proxy)
         existing = self.get(document, (_ENV, app, "WINEDLLOVERRIDES"))
         if existing != MISSING and existing:
             raise LaunchOptionConflict(
                 "This game already sets WINEDLLOVERRIDES in Heroic. Manage it manually so ShaderDeck does not overwrite a custom DLL configuration."
             )
-        wanted: dict[tuple[str, ...], Any] = {(_ENV, app, "WINEDLLOVERRIDES"): f"{stem}={mode}"}
+        wanted: dict[tuple[str, ...], Any] = {(_ENV, app, "WINEDLLOVERRIDES"): wine_overrides(proxy)}
         if hdr:
             # Set Proton's variables explicitly, as for Steam and Lutris, and
             # turn on Heroic's own switches, which also cover plain Wine runners.

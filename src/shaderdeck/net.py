@@ -174,6 +174,19 @@ def fetch_json(url: str, **kwargs) -> object:
     return json.loads(fetch(url, **kwargs))
 
 
+def github_latest_tag(repo: str, timeout: float = 15) -> str | None:
+    """A repository's latest release tag, from the /releases/latest redirect (no API call)."""
+    import re
+    import urllib.parse
+
+    request = urllib.request.Request(
+        f"https://github.com/{repo}/releases/latest", headers={"User-Agent": USER_AGENT}, method="HEAD",
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        match = re.search(r"/releases/tag/([^/?#]+)", urllib.parse.urlsplit(response.geturl()).path)
+    return urllib.parse.unquote(match.group(1)) if match else None
+
+
 class TokenRejected(OSError):
     """GitHub answered 401: the token is wrong, expired or revoked."""
 

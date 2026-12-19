@@ -17,6 +17,7 @@ from . import net
 
 from .ini_templates import parse_ini_template
 from .limiters import Limiter, is_pe_file
+from . import reframework
 from .rules import EMPTY as EMPTY_RULES, UE_RENODX_DEFAULTS, GameRules, RulesService, unreal_major
 from .vulkan import (
     LAYER_KEYS, VULKAN_PROXY, LayerRegistration, VulkanLoaderService, add_layer,
@@ -993,7 +994,50 @@ class Installer:
         self.store.save(install)
         return install
 
-    def uninstall(self, game_id: str, component: str | None = None) -> None:
+    @staticmethod
+    def _claim_dll(install: GameInstall, destination: Path, component: str) -> None:
+        """Refuse to take a DLL name another ShaderDeck component already owns in this game."""
+        owner = next((item.component for item in install.files
+                      if Path(item.path) == destination and item.component != component), None)
+        if owner:
+            names = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "the frame limiter",
+                     "reframework": "REFramework"}
+            raise InstallError(f"{destination.name} is already used by {names.get(owner, owner)} in this game")
+
+    def install_reframework(
+        self, game: Game, allow_backup: bool = False, release: str | None = None,
+        source: Path | None = None, version: str | None = None,
+    ) -> GameInstall:
+        """Install REFramework's dinput8.dll beside the game's executable (no ReShade needed)."""
+        if not game.executable:
+            raise InstallError("Select a Windows game executable first")
+        if pe_architecture(game.executable) != 64:
+            raise InstallError("REFramework supports 64-bit RE Engine games only")
+        if source is None:
+            with tempfile.TemporaryDirectory(prefix="shaderdeck-reframework-") as temporary:
+                archive = self._download(reframework.URL, Path(temporary) / "REFramework.zip")
+                return self.install_reframework(game, allow_backup, release, archive, version)
+        with tempfile.TemporaryDirectory(prefix="shaderdeck-reframework-") as temporary:
+            try:
+                dll = reframework.extract_dll(source, Path(temporary) / reframework.DLL_NAME)
+            except (zipfile.BadZipFile, ValueError) as error:
+                raise InstallError(f"The REFramework download is not usable: {error}") from error
+            if not is_pe_file(dll):
+                raise InstallError("REFramework's dinput8.dll is not a valid DLL")
+            install = self.store.get(game.id) or GameInstall(game.id, game.name, str(game.executable))
+            destination = game.executable.parent / reframework.DLL_NAME
+            self._claim_dll(install, destination, "reframework")
+            self._preflight_copy(destination, install, allow_backup)
+            self._record_copy(dll, destination, "reframework", install, allow_backup)
+        install.reframework_name = f"REFramework {version}" if version else "REFramework"
+        install.reframework_url = reframework.URL
+        install.reframework_release = release  # None: the next update check records a baseline
+        self.store.save(install)
+        return install
+
+    def uninstall(self, game_id: str, component: str | None = None,
+                  keep: frozenset[str] = frozenset()) -> None:
+        """Remove one component, or everything except the components in `keep`."""
         install = self.store.get(game_id)
         if not install:
             return
@@ -1003,7 +1047,7 @@ class Installer:
             install.reshade_template_backup = None
         kept: list[ManagedFile] = []
         for item in install.files:
-            if component and item.component != component:
+            if (component and item.component != component) or item.component in keep:
                 kept.append(item)
                 continue
             path = Path(item.path)
@@ -1025,6 +1069,8 @@ class Installer:
             install.renodx_url = None
             install.renodx_release = None
             install.peak_nits = None
+        if component in (None, "reframework") and "reframework" not in keep:
+            install.reframework_name = install.reframework_url = install.reframework_release = None
         if component in (None, "limiter"):
             install.limiter_id = install.limiter_name = None
             install.limiter_url = install.limiter_release = None
@@ -1043,9 +1089,13 @@ class Installer:
 
     def remove_component(self, game_id: str, component: str) -> None:
         """Remove one component, cascading ReShade removal through its add-ons."""
-        if component not in {"reshade", "renodx", "luma", "limiter"} and not re.fullmatch(r"shaders:[a-z0-9-]+", component):
+        if component not in {"reshade", "renodx", "luma", "limiter", "reframework"} and not re.fullmatch(r"shaders:[a-z0-9-]+", component):
             raise InstallError("Unknown managed component")
         # RenoDX requires ReShade, and ShaderDeck may have omitted Luma's bundled
         # proxy in favor of its managed ReShade proxy. Removing that shared loader
         # therefore removes the dependent add-ons as well.
-        self.uninstall(game_id, None if component == "reshade" else component)
+        # REFramework is a separate mod loader that doesn't need ReShade, so it stays.
+        if component == "reshade":
+            self.uninstall(game_id, None, keep=frozenset({"reframework"}))
+        else:
+            self.uninstall(game_id, component)

@@ -194,3 +194,30 @@ class LimiterViewTests(unittest.TestCase):
         self.assertEqual(limiter_choice_action(installed, "relimiter", True), ("Installed", False))
         self.assertEqual(limiter_choice_action(installed, "display-commander", True), ("Switch", True))
         self.assertEqual(limiter_choice_action(self.install(), "relimiter", False), ("Install", False))
+
+
+class ReFrameworkViewTests(unittest.TestCase):
+    def setUp(self):
+        self.game = Game(id="g", name="RE", store="Steam", install_dir=Path("/g"), engine="RE Engine",
+                         executable=Path("/g/re.exe"), executables=[Path("/g/re.exe")])
+
+    def test_recommended_then_installed_then_update(self):
+        from shaderdeck.reframework import URL
+        from shaderdeck.status import reframework_view
+        self.assertEqual(reframework_view(self.game, None, None, None).badge, "Recommended")
+        install = GameInstall(game_id="g", game_name="RE", executable="/g/re.exe",
+                              reframework_name="REFramework nightly 1476", reframework_url=URL, reframework_release="a")
+        self.assertEqual(reframework_view(self.game, install, None, "a").badge, "Installed")
+        self.assertEqual(reframework_view(self.game, install, None, "b").action, "Update")
+
+    def test_needs_reframework_first(self):
+        from shaderdeck.status import needs_reframework_first
+        self.assertTrue(needs_reframework_first(self.game, None, "reshade"))
+        self.assertTrue(needs_reframework_first(self.game, None, "limiter:relimiter"))
+        self.assertFalse(needs_reframework_first(self.game, None, "shaders:lilium"))
+        with_reshade = GameInstall(game_id="g", game_name="RE", executable="/g/re.exe", reshade_version="6.9.1")
+        self.assertFalse(needs_reframework_first(self.game, with_reshade, "renodx"))  # don't add it behind the user's back
+        with_ref = GameInstall(game_id="g", game_name="RE", executable="/g/re.exe", reframework_name="REFramework")
+        self.assertFalse(needs_reframework_first(self.game, with_ref, "reshade"))
+        other = Game(id="o", name="Other", store="Steam", install_dir=Path("/o"))
+        self.assertFalse(needs_reframework_first(other, None, "reshade"))

@@ -88,6 +88,13 @@ class HeroicLaunchTests(unittest.TestCase):
         with self.assertRaises(LaunchOptionConflict):
             self.manager.apply(self.game, "dxgi.dll")
 
+    def test_several_dlls_share_one_override(self):
+        self.manager.apply(self.game, "dxgi.dll,dinput8.dll")
+        overrides = [item for item in self.settings()["enviromentOptions"] if item["key"] == "WINEDLLOVERRIDES"]
+        self.assertEqual(overrides, [{"key": "WINEDLLOVERRIDES", "value": "dxgi,dinput8=n,b"}])
+        self.manager.remove(self.game)
+        self.assertEqual(json.loads(self.config.read_text()), self.original)
+
     def test_missing_or_empty_settings_are_unavailable(self):
         self.config.write_text("{}")
         status = self.manager.status(self.game)
@@ -124,6 +131,20 @@ class LutrisLaunchTests(unittest.TestCase):
         self.assertEqual(self.manager.status(self.game).state, "configured")
         self.manager.remove(self.game)
         self.assertEqual(yaml.safe_load(self.config.read_text()), self.original)
+
+    def test_several_dlls_and_adding_one_later(self):
+        self.manager.apply(self.game, "dxgi.dll")
+        self.manager.apply(self.game, "dxgi.dll,dinput8.dll")
+        document = yaml.safe_load(self.config.read_text())
+        self.assertEqual(document["wine"]["overrides"], {"dxgi": "n,b", "dinput8": "n,b"})
+        self.manager.remove(self.game)
+        self.assertEqual(yaml.safe_load(self.config.read_text()), self.original)
+
+    def test_conflict_on_the_second_dll(self):
+        self.original["wine"]["overrides"] = {"dinput8": "b"}
+        self.config.write_text(yaml.safe_dump(self.original))
+        with self.assertRaises(LaunchOptionConflict):
+            self.manager.apply(self.game, "dxgi.dll,dinput8.dll")
 
     def test_conflicting_override_is_left_alone(self):
         self.original["wine"]["overrides"] = {"dxgi": "b"}
