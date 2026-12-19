@@ -80,6 +80,14 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   `~/.config/kwinoutputconfig.json` `maxPeakBrightnessOverride`, else the EDID HDR block (TVs often omit it).
   Preferences › HDR stores `settings.peak_nits` → `installer.default_peak_nits`, written on every RenoDX/Luma
   install unless the game has its own `install.peak_nits`; "Apply to installed games" sets them all.
+- `anticheat.py` (`services.vac`): VAC per Steam game. RHI's reader for `appcache/appinfo.vdf` (v39-41,
+  `appinfo/common/category/category_8`); current Steam clients replaced it with an undocumented sharded
+  `appcache/appinfo/` folder (magic 0x0756442A, not parsed), so the store API (`appdetails?filters=categories`,
+  category 8) is the fallback; answers cached 30 days in `cache/vac.json`. VAC games get a warning header
+  line and every install asks (`install_confirmation(vac=True)`). None of the owner's games use VAC.
+- Backups cover every component (`backups.METADATA_FIELDS`; older backups leave newer fields alone) and
+  re-register the Vulkan layer on restore. RenoDX's "Game settings" row has Reset
+  (`Installer.reset_renodx_settings`: overwrites the plan's keys, for pre-rules installs).
 - `shaders.py`: 14 curated packs installed to `reshade-shaders/{Shaders,Textures}/<pack>/`.
 - `launchers/`: Steam (`localconfig.vdf`), Heroic (`GamesConfig/<app>.json`, key is the misspelled
   `enviromentOptions`), Lutris (`games/<configpath>.yml`). All add the DLL override plus
@@ -178,8 +186,7 @@ UI wiring, done in this order:
    PE exes (`tests/test_installer._pe`), and render the window via `Gtk.WidgetPaintable` to PNG.
 
 Known existing-install caveat: `[renodx]` defaults are only added when missing, so games installed
-before this change keep the old `Set_Path=0` / `Upgrade_*=0` values. Consider a "Reset RenoDX settings"
-action, or tell the owner to reinstall RenoDX on UE-Extended games.
+before this change keep the old `Set_Path=0` / `Upgrade_*=0` values: RenoDX's "Game settings" › Reset fixes them.
 
 ## Open items
 
@@ -189,7 +196,7 @@ action, or tell the owner to reinstall RenoDX on UE-Extended games.
   Don't re-add `resources/rhi-renodx*.json` unless RankFTW/Scrungus grant permission.
 - App ID `io.github.shaderdeck.ShaderDeck` doesn't match Flathub's rule for GitHub projects
   (`io.github.GreatDanish1026.ShaderDeck`); rename before publishing. Owner hasn't decided.
-- Bottles discovery is missing. Backups don't restore the Vulkan registry layer.
+- Bottles discovery is missing.
 - Vulkan, Heroic and Lutris launch options are untested on live games.
 - Heroic's `heroic://launch?appName=&runner=` URI comes from community examples, not official docs.
 

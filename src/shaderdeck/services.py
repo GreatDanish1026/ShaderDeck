@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .anticheat import VacService
 from .artwork import ArtworkService
 from .backups import BackupService
 from .catalog import CatalogService
@@ -36,6 +37,7 @@ class Services:
         self.catalog = CatalogService(self.cache)
         self.manifests = ManifestService(self.cache)
         self.artwork = ArtworkService(self.cache)
+        self.vac = VacService(self.cache)
         self.launchers = LaunchManager(self.data)
         self.reshade_channels = ReShadeChannelService()
         self.templates = TemplateLibrary(self.data / "reshade-templates")

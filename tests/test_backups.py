@@ -118,3 +118,71 @@ class BackupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BackupComponentTests(unittest.TestCase):
+    def setUp(self):
+        from test_vulkan import REGISTRY
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        game_root = self.root / "game"
+        self.prefix = self.root / "prefix"
+        self.prefix.mkdir()
+        self.registry_text = REGISTRY
+        (self.prefix / "system.reg").write_text(REGISTRY)
+        self.exe = game_root / "Game.exe"
+        self.exe.parent.mkdir()
+        self.exe.write_bytes(b"MZ game")
+        files = []
+        for name, component, data in (("vulkan-1.dll", "reshade", b"loader"), ("ReShade64.json", "reshade", b"{}"),
+                                      ("ReShade64.dll", "reshade", b"layer"), ("version.dll", "asi", b"asi")):
+            path = game_root / name
+            path.write_bytes(data)
+            files.append(ManagedFile(str(path), component, _digest(path)))
+        self.game = Game("steam:2", "Vulkan Game", "Steam", game_root, self.exe, prefix=self.prefix)
+        self.store = InstallStore(self.root / "state.json")
+        self.store.save(GameInstall(self.game.id, self.game.name, str(self.exe), files=files,
+                                    reshade_version="6.9.1", asi_dll="version.dll", asi_name="Ultimate ASI Loader"))
+        self.service = BackupService(self.store)
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_restore_registers_the_vulkan_layer_and_keeps_every_component(self):
+        archive = self.root / "backup.zip"
+        self.service.export(self.game, archive)
+        install = self.store.get(self.game.id)
+        install.asi_dll = install.asi_name = None
+        self.store.save(install)
+        self.service.restore(self.game, archive)
+        install = self.store.get(self.game.id)
+        self.assertIn("ReShade64.json", (self.prefix / "system.reg").read_text())
+        self.assertIsNotNone(install.vulkan_layer)
+        self.assertEqual((install.asi_dll, install.asi_name), ("version.dll", "Ultimate ASI Loader"))
+        # Restoring again doesn't add a second registry value.
+        self.service.restore(self.game, archive)
+        self.assertEqual((self.prefix / "system.reg").read_text().count("ReShade64.json"), 1)
+
+    def test_old_backups_leave_newer_components_alone(self):
+        archive = self.root / "old.zip"
+        self.service.export(self.game, archive)
+        with zipfile.ZipFile(archive) as source:
+            manifest = json.loads(source.read("manifest.json"))
+            payloads = {name: source.read(name) for name in source.namelist() if name != "manifest.json"}
+        for field in [key for key in manifest["metadata"] if key.startswith("asi_")]:
+            del manifest["metadata"][field]
+        old = self.root / "old2.zip"
+        with zipfile.ZipFile(old, "w") as target:
+            target.writestr("manifest.json", json.dumps(manifest))
+            for name, data in payloads.items():
+                target.writestr(name, data)
+        self.service.restore(self.game, old)
+        self.assertEqual(self.store.get(self.game.id).asi_dll, "version.dll")
+
+    def test_missing_prefix_is_reported_after_restoring_files(self):
+        archive = self.root / "backup.zip"
+        self.service.export(self.game, archive)
+        (self.prefix / "system.reg").unlink()
+        with self.assertRaisesRegex(BackupError, "Wine prefix"):
+            self.service.restore(self.game, archive)
+        self.assertEqual(self.store.get(self.game.id).reshade_version, "6.9.1")

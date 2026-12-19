@@ -105,7 +105,8 @@ class MaintenanceGroup(Adw.PreferencesGroup):
         except Exception as error:  # noqa: BLE001
             page.window.error(str(error))
             return
-        names = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma"}
+        names = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "a frame limiter",
+                 "reframework": "REFramework", "asi": "the ASI Loader", "optiscaler": "OptiScaler"}
         components = sorted({
             names.get(component, "Shader packs" if component.startswith("shaders:") else component)
             for component in summary.components
@@ -125,6 +126,7 @@ class MaintenanceGroup(Adw.PreferencesGroup):
 
             def failed(error: BaseException) -> None:
                 page.set_busy(False)
+                page.after_change()  # some files may be back already (e.g. only the Vulkan layer failed)
                 page.window.error(str(error))
 
             run_in_background(lambda: page.services.backups.restore(game, source), done, failed)

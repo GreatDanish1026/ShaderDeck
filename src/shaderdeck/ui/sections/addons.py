@@ -39,6 +39,9 @@ class RenoDXRow(Adw.ExpanderRow):
         # What the install writes to ReShade.ini [renodx] and Engine.ini for this game.
         self.settings_row = Adw.ActionRow(use_markup=False, subtitle_lines=0)
         self.settings_row.set_title("Game settings")
+        self.reset_button = button("Reset", self.confirm_reset,
+                                   tooltip="Set these back to what this game needs, replacing older or edited values")
+        self.settings_row.add_suffix(self.reset_button)
         self.add_row(self.settings_row)
 
         # Shown while waiting for a browser download from Nexus or Discord.
@@ -93,6 +96,8 @@ class RenoDXRow(Adw.ExpanderRow):
         if summary:
             applied = bool(install and install.renodx_name)
             self.settings_row.set_subtitle(summary + ("" if applied else "\nApplied when RenoDX is installed"))
+            self.reset_button.set_visible(applied)
+            self.reset_button.set_sensitive(game.is_ready and not page.busy)
         manual = bool(mod and not mod.url and mod.source_url)
         if mod and mod.source_url:
             label = source_label(mod.source_url)
@@ -111,6 +116,32 @@ class RenoDXRow(Adw.ExpanderRow):
         self.remove_row.set_visible(has_install)
 
     # -- Actions ---------------------------------------------------------------
+    def confirm_reset(self) -> None:
+        page = self.page
+        game, mod = page.game, page.renodx.mod
+        if not game or not mod:
+            return
+        confirm(
+            page.window, "Reset RenoDX's game settings?",
+            "RenoDX's settings for this game in ReShade.ini (and Engine.ini for Unreal games) go back to what "
+            "the game needs now, replacing older or edited values. Peak brightness and your other ReShade "
+            "settings stay.",
+            "Reset", self.reset,
+        )
+
+    def reset(self) -> None:
+        page = self.page
+        game, mod = page.game, page.renodx.mod
+        if not game or not mod:
+            return
+        try:
+            page.services.installer.reset_renodx_settings(game, mod)
+        except Exception as error:  # noqa: BLE001
+            page.window.error(str(error))
+            return
+        page.after_change()
+        page.window.toast("RenoDX settings reset")
+
     def install(self) -> None:
         mod = self.page.renodx.mod
         if not mod:

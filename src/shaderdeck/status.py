@@ -474,6 +474,10 @@ def blocked_view(view: ComponentView, offers_install: bool = False) -> Component
 
 # -- Install confirmations --------------------------------------------------------------------
 ANTI_CHEAT = "Mods can trigger anti-cheat. Don't use them in protected online games."
+VAC_RISK = ("Mods can get your Steam account banned from its VAC-secured servers, so while they're "
+            "installed, play offline or on servers without VAC.")
+VAC_WARNING = f"This game uses Valve Anti-Cheat. {VAC_RISK}"
+VAC_NOTICE = "Uses Valve Anti-Cheat. With mods, play offline or on servers without VAC."
 
 
 @dataclass(frozen=True, slots=True)
@@ -485,17 +489,21 @@ class Confirmation:
 
 
 def install_confirmation(
-    first_mod: bool, warnings: list[str], cautions: list[str], details: list[str],
+    first_mod: bool, warnings: list[str], cautions: list[str], details: list[str], vac: bool = False,
 ) -> Confirmation | None:
     """Whether an install needs a dialog, and which one; None installs right away.
 
     warnings: RHI advises against it (always asked, destructive button).
     cautions: changes with real risk, such as -insecure disabling VAC or the experimental Vulkan setup.
     details: what will happen, shown only when a dialog appears for another reason.
-    first_mod: nothing from ShaderDeck is in this game yet, so the anti-cheat reminder is due once."""
+    first_mod: nothing from ShaderDeck is in this game yet, so the anti-cheat reminder is due once.
+    vac: Steam says the game uses Valve Anti-Cheat; every install asks, as RHI does."""
     if warnings:
         return Confirmation("Not recommended for this game",
-                            "\n\n".join([*warnings, " ".join([ANTI_CHEAT, *cautions, *details])]),
+                            "\n\n".join([*warnings, " ".join([VAC_WARNING if vac else ANTI_CHEAT, *cautions, *details])]),
+                            "Install Anyway", destructive=True)
+    if vac:
+        return Confirmation("This game uses Valve Anti-Cheat", " ".join([VAC_RISK, *cautions, *details]),
                             "Install Anyway", destructive=True)
     if cautions or first_mod:
         heading = "Install mods for a single-player game?" if first_mod else "Before you install"

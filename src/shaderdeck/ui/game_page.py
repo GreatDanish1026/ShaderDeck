@@ -18,7 +18,7 @@ from ..rules import GameRules, rules_executable
 from ..safe_launch import game_process_running, launch_uri
 from ..status import (
     ModMatch, callout_text, install_blocked_reason, install_warnings, is_source_fallback, match_luma_mod,
-    ComponentView, blocked_view, conflict_text, install_confirmation, leftovers_text, match_renodx, needs_reframework_first, next_repair_component, quick_setup_offers_renodx,
+    VAC_NOTICE, ComponentView, blocked_view, conflict_text, install_confirmation, leftovers_text, match_renodx, needs_reframework_first, next_repair_component, quick_setup_offers_renodx,
 )
 from ..updates import installed_reshade_target, launch_dlls
 from ..vulkan import VULKAN_PROXY
@@ -199,17 +199,14 @@ class GamePage(Gtk.Box):
         self.chips = Gtk.Box(spacing=6)
         text.append(self.chips)
         notice = Gtk.Box(spacing=6)
-        notice_icon = Gtk.Image.new_from_icon_name("security-medium-symbolic")
-        notice_icon.add_css_class("dim-label")
-        notice.append(notice_icon)
-        notice_label = Gtk.Label(
-            label="For single-player games. Mods can trigger anti-cheat in online games.",
-            xalign=0, wrap=True,
-        )
-        notice_label.add_css_class("dim-label")
-        notice_label.add_css_class("caption")
-        notice.append(notice_label)
+        self.notice_icon = Gtk.Image.new_from_icon_name("security-medium-symbolic")
+        notice.append(self.notice_icon)
+        self.notice_label = Gtk.Label(xalign=0, wrap=True)
+        self.notice_label.add_css_class("caption")
+        notice.append(self.notice_label)
         text.append(notice)
+        self.vac: bool | None = None
+        self._show_vac()
 
         actions = Gtk.Box(spacing=8, margin_top=4)
         self.play_button = button("Play", self.play, suggested=False, icon="media-playback-start-symbolic")
@@ -310,6 +307,9 @@ class GamePage(Gtk.Box):
         self.art.show_game(game.name)
         if game.cover_url:
             self.window.load_artwork(game.cover_url, self.art.picture, lambda: self.game is game)
+        self.vac = None
+        self._show_vac()
+        self._check_vac(game)
         self.reshade_row.load_game(game)
         self._apply_recommendation()
         self._match()
@@ -450,6 +450,27 @@ class GamePage(Gtk.Box):
                 self.renodx_row.refresh()
 
         run_in_background(lambda: installer.renodx_ini_plan(game, mod, source).summary, done)
+
+    def _check_vac(self, game: Game) -> None:
+        if game.store != "Steam":
+            return
+        generation = self._generation
+
+        def done(value: object) -> None:
+            if generation == self._generation and self.game is game:
+                self.vac = value if isinstance(value, bool) else None
+                self._show_vac()
+
+        run_in_background(lambda: self.services.vac.lookup(game), done, lambda _error: None)
+
+    def _show_vac(self) -> None:
+        """The header's anti-cheat line: a warning for games Steam marks with Valve Anti-Cheat."""
+        vac = bool(self.vac)
+        self.notice_icon.set_from_icon_name("dialog-warning-symbolic" if vac else "security-medium-symbolic")
+        self.notice_label.set_label(VAC_NOTICE if vac else "For single-player games. Mods can trigger anti-cheat in online games.")
+        for widget in (self.notice_icon, self.notice_label):
+            widget.remove_css_class("warning" if not vac else "dim-label")
+            widget.add_css_class("warning" if vac else "dim-label")
 
     def executable_changed(self, executable: Path) -> None:
         if not self.game:
@@ -636,7 +657,7 @@ class GamePage(Gtk.Box):
                                     bool(install and install.reshade_version) or component == "reframework")
         run = lambda: self.run_install(component, local_file=local_file, then=then)  # noqa: E731
         first_mod = not (install and install.files)
-        ask = install_confirmation(first_mod, warnings, cautions, details)
+        ask = install_confirmation(first_mod, warnings, cautions, details, vac=bool(self.vac))
         if ask is None:
             run()
             return

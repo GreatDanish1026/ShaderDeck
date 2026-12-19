@@ -12,7 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .installer import InstallStore, sha256
+from . import hdr
+from .limiters import LIMITER_IDS
 from .models import Game, GameInstall, ManagedFile
+from .vulkan import (
+    LAYER_KEYS, VULKAN_PROXY, LayerRegistration, VulkanSetupError, add_layer, prefix_for, remove_layer,
+    windows_path,
+)
 
 
 SCHEMA_VERSION = 1
@@ -22,6 +28,11 @@ METADATA_FIELDS = (
     "reshade_version", "reshade_channel", "reshade_release",
     "renodx_name", "renodx_url", "renodx_release", "peak_nits",
     "luma_name", "luma_url", "luma_release",
+    "reframework_name", "reframework_url", "reframework_release",
+    "optiscaler_dll", "optiscaler_name", "optiscaler_url", "optiscaler_release",
+    "optiscaler_dlss_inputs", "optiscaler_reshade",
+    "asi_dll", "asi_name", "asi_url", "asi_release",
+    "limiter_id", "limiter_name", "limiter_url", "limiter_release",
 )
 
 
@@ -192,12 +203,45 @@ class BackupService:
         install.executable = str(game.executable or "")
         install.files = records
         for field in METADATA_FIELDS:
-            setattr(install, field, manifest["metadata"].get(field))
+            # Backups from before a component existed don't name it: keep what the game has now.
+            if field in manifest["metadata"]:
+                value = manifest["metadata"][field]
+                if field == "optiscaler_dlss_inputs" and value is None:
+                    value = True
+                setattr(install, field, value)
         install.shader_packs = dict(manifest["metadata"].get("shader_packs") or {})
         install.reshade_template = None
         install.reshade_template_backup = None
-        self.store.save(install)
+        try:
+            self._register_vulkan_layer(game, install)
+        finally:
+            self.store.save(install)
         return self._summary(manifest)
+
+    @staticmethod
+    def _register_vulkan_layer(game: Game, install: GameInstall) -> None:
+        """A restored Vulkan setup needs its implicit-layer entry in the prefix's registry again."""
+        managed = {Path(record.path) for record in install.files}
+        manifest = next((path for path in managed if path.name in ("ReShade64.json", "ReShade32.json")
+                         and path.with_name(VULKAN_PROXY) in managed), None)
+        if not manifest:
+            return
+        prefix = prefix_for(game)
+        if not prefix:
+            raise BackupError("Files restored, but ReShade's Vulkan layer needs the game's Wine prefix. "
+                              "Launch the game once, then reinstall ReShade.")
+        architecture = 64 if manifest.name == "ReShade64.json" else 32
+        try:
+            registration = add_layer(prefix / "system.reg", LAYER_KEYS[architecture], windows_path(manifest))
+        except VulkanSetupError as error:
+            raise BackupError(f"Files restored, but ReShade's Vulkan layer couldn't be registered: {error}") from error
+        previous = LayerRegistration.from_dict(install.vulkan_layer) if install.vulkan_layer else None
+        if previous and (previous.registry, previous.key, previous.value) == (
+                registration.registry, registration.key, registration.value):
+            return
+        if previous:
+            remove_layer(previous)
+        install.vulkan_layer = registration.to_dict()
 
     @staticmethod
     def _manifest(archive: zipfile.ZipFile) -> dict[str, object]:
@@ -218,7 +262,7 @@ class BackupService:
         names = set(archive.namelist())
         targets: set[tuple[object, object]] = set()
         payloads: set[str] = set()
-        allowed_components = {"reshade", "renodx", "luma"}
+        allowed_components = {"reshade", "renodx", "luma", "limiter", "reframework", "asi", "optiscaler"}
         for item in files:
             if not isinstance(item, dict):
                 raise BackupError("Backup manifest has an invalid file record")
@@ -252,11 +296,18 @@ class BackupService:
         for field in METADATA_FIELDS:
             value = metadata.get(field)
             if field == "peak_nits":
-                if value is not None and (
-                    not isinstance(value, int) or not 48 <= value <= 4000
-                ):
-                    raise BackupError("Backup manifest has invalid component metadata")
-            elif value is not None and not isinstance(value, str):
+                valid = value is None or (
+                    isinstance(value, int) and not isinstance(value, bool) and hdr.MIN_NITS <= value <= hdr.MAX_NITS)
+            elif field == "optiscaler_dlss_inputs":
+                valid = value is None or isinstance(value, bool)
+            elif field in ("asi_dll", "optiscaler_dll", "optiscaler_reshade"):
+                # Become file names in the game folder: plain DLL names only.
+                valid = value is None or (isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_.-]+\.dll", value)))
+            elif field == "limiter_id":
+                valid = value is None or value in LIMITER_IDS
+            else:
+                valid = value is None or isinstance(value, str)
+            if not valid:
                 raise BackupError("Backup manifest has invalid component metadata")
         packs = metadata.get("shader_packs", {})
         if not isinstance(packs, dict) or not all(

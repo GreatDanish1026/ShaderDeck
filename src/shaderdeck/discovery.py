@@ -251,14 +251,19 @@ def _identity(path: Path) -> tuple[int, int] | str:
         return str(path)
 
 
-def discover_steam(roots: Iterable[Path] | None = None) -> list[Game]:
+def steam_roots() -> list[Path]:
+    """Where native and Flatpak Steam keep their data."""
     home = Path.home()
-    roots = list(roots or [
+    return [
         home / ".local/share/Steam",
         home / ".steam/steam",
         home / ".steam/root",
         home / ".var/app/com.valvesoftware.Steam/data/Steam",
-    ])
+    ]
+
+
+def discover_steam(roots: Iterable[Path] | None = None) -> list[Game]:
+    roots = list(roots or steam_roots())
     games: dict[str, Game] = {}
     pending: list[tuple[str, str, Path, dict[str, object]]] = []
     seen_roots: set[object] = set()

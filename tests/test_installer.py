@@ -352,6 +352,36 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(installer.edited_files(game.id, "reshade"), [ini])
         self.assertEqual(installer.edited_files(game.id, "renodx"), [])
 
+    def test_reset_renodx_settings_replaces_old_values(self):
+        prefix = self.root / "prefix"
+        (prefix / "drive_c/users/steamuser").mkdir(parents=True)
+        exe = _pe(self.root / "game/MyProject/Binaries/Win64/MyProject-Win64-Shipping.exe")
+        game = Game("steam:11", "My Unreal Game", "Steam", self.root / "game", exe,
+                    prefix=prefix, executables=[exe], engine="Unreal Engine 4/5")
+        installer = Installer(self.root / "cache", InstallStore(self.root / "state.json"))
+        installer.install_reshade(game, archive=_archive(self.root / "reshade.exe"), version="6.9.0")
+        addon = self.root / "renodx-ue-extended.addon64"
+        addon.write_bytes(b"\0ToneMapPeakNits\0")
+        mod = RenoDxMod("UE Extended (generic)", None)
+        installer.install_renodx_file(game, mod, addon)
+        installer.set_peak_nits(game.id, 1400)
+        ini = exe.parent / "ReShade.ini"
+        expected = installer.renodx_ini_plan(game, mod, exe.parent / addon.name).defaults
+        key, value = next(iter(expected.items()))
+        ini.write_text(ini.read_text().replace(f"{key}={value}", f"{key}=old") + "\n[OVERLAY]\nKeyOverlay=36\n")
+
+        installer.reset_renodx_settings(game, mod)
+        content = ini.read_text()
+        self.assertIn(f"{key}={value}", content)
+        self.assertNotIn(f"{key}=old", content)
+        self.assertIn("KeyOverlay=36", content)
+        self.assertIn("ToneMapPeakNits=1400", content)
+        self.assertTrue(installer.verify(game.id).healthy)
+
+        other_exe, other_game, other = self._setup("plain")
+        with self.assertRaisesRegex(InstallError, "Install RenoDX first"):
+            other.reset_renodx_settings(other_game, mod)
+
     def test_peak_nits_range_is_validated(self):
         _exe, game, installer = self._setup()
         with self.assertRaisesRegex(InstallError, "48 and 10000"):

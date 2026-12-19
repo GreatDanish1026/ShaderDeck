@@ -327,3 +327,13 @@ class ConflictTextTests(unittest.TestCase):
         self.assertEqual(leftovers_text([]), "")
         self.assertIn("ReShade.ini changed after it was installed", leftovers_text(["ReShade.ini"]))
         self.assertIn("a, b, c, d and 2 more changed", leftovers_text(list("abcdef")))
+
+
+class VacConfirmationTests(unittest.TestCase):
+    def test_vac_always_asks(self):
+        from shaderdeck.status import VAC_RISK, VAC_WARNING, install_confirmation
+        ask = install_confirmation(False, [], [], ["detail."], vac=True)
+        self.assertEqual((ask.heading, ask.action, ask.destructive), ("This game uses Valve Anti-Cheat", "Install Anyway", True))
+        self.assertTrue(ask.body.startswith(VAC_RISK))
+        self.assertIn(VAC_WARNING, install_confirmation(False, ["RHI says no."], [], [], vac=True).body)
+        self.assertIsNone(install_confirmation(False, [], [], [], vac=False))

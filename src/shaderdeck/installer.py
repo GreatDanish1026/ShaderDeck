@@ -546,7 +546,9 @@ class Installer:
 
     def _configure_renodx_ini(
         self, game: Game, install: GameInstall, plan: RenoDxIniPlan, target_dir: Path, allow_backup: bool,
+        reset: bool = False,
     ) -> set[Path]:
+        """Writes the plan; defaults only fill in missing keys unless `reset` (Reset RenoDX settings)."""
         targets: set[Path] = set()
         if plan.empty:
             return targets
@@ -555,7 +557,8 @@ class Installer:
             if plan.defaults or plan.forced:
                 content = reshade_ini.read_text(errors="replace") if reshade_ini.exists() else ""
                 if plan.defaults:
-                    content = self._ini_with_missing_values(content, {"renodx": plan.defaults})
+                    write = self._ini_with_values if reset else self._ini_with_missing_values
+                    content = write(content, {"renodx": plan.defaults})
                 if plan.forced:
                     content = self._ini_with_values(content, {"renodx": plan.forced})
                 reshade_source = Path(temporary) / "ReShade.ini"
@@ -575,12 +578,32 @@ class Installer:
                     engine_ini.chmod(engine_ini.stat().st_mode | 0o200)
                 engine_content = engine_ini.read_text(errors="replace") if engine_ini.exists() else ""
                 engine_source = Path(temporary) / "Engine.ini"
-                engine_source.write_text(self._ini_with_missing_values(engine_content, plan.engine))
+                write = self._ini_with_values if reset else self._ini_with_missing_values
+                engine_source.write_text(write(engine_content, plan.engine))
                 self._record_copy(engine_source, engine_ini, "renodx", install, allow_backup)
                 # Unreal rewrites Engine.ini on exit and would drop the keys.
                 engine_ini.chmod(engine_ini.stat().st_mode & ~0o222)
                 targets.add(engine_ini)
         return targets
+
+    def reset_renodx_settings(self, game: Game, mod: RenoDxMod) -> RenoDxIniPlan:
+        """Sets RenoDX's game settings back to what this game needs now, replacing older or edited values.
+
+        Installs from before the per-game rules kept values such as Set_Path=0 and Upgrade_*=0, because
+        installs only add missing keys."""
+        install = self.store.get(game.id)
+        if not install or not install.renodx_name:
+            raise InstallError("Install RenoDX first")
+        addon = next((Path(item.path) for item in install.files if item.component == "renodx"
+                      and Path(item.path).suffix.casefold() in {".addon64", ".addon32"}), None)
+        if not addon:
+            raise InstallError("The RenoDX add-on file is missing; reinstall RenoDX")
+        plan = self.renodx_ini_plan(game, mod, addon)
+        if plan.empty:
+            raise InstallError("This RenoDX add-on has no game settings to reset")
+        self._configure_renodx_ini(game, install, plan, addon.parent, True, reset=True)
+        self.store.save(install)
+        return plan
 
     def peak_nits_for(self, install: GameInstall) -> int | None:
         return install.peak_nits if install.peak_nits is not None else self.default_peak_nits
