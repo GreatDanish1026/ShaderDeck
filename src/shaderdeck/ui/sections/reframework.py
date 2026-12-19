@@ -49,6 +49,7 @@ class ReFrameworkRow(Adw.ExpanderRow):
             return
         latest = page.state.artifact_versions.get(reframework.URL)
         view = reframework_view(game, install, page.health, latest)
+        view = page.gate(view)
         self.set_subtitle(view.subtitle)
         self.badge.show_view(view)
         set_action_button(self.action, view, page.emphasize_installs and not page.install_blocked)

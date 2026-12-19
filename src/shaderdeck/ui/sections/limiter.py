@@ -48,7 +48,7 @@ class LimiterChoiceRow(Adw.ActionRow):
         label, enabled = limiter_choice_action(page.install, self.limiter_id, game.is_ready)
         installed = label == "Installed"
         self.check.set_visible(installed)
-        self.action.set_visible(not installed)
+        self.action.set_visible(not installed and not page.install_blocked)
         self.action.set_label(label)
         self.action.set_sensitive(enabled and not page.busy and not page.install_blocked)
 
@@ -87,6 +87,7 @@ class LimiterRow(Adw.ExpanderRow):
         url = page.limiter_url()
         latest = page.state.artifact_versions.get(url) if url else None
         view = limiter_view(game, install, page.health, url, latest)
+        view = page.gate(view, offers_install=True)
         self.set_subtitle(view.subtitle)
         self.badge.show_view(view)
         set_action_button(self.action, view, page.emphasize_installs and not page.install_blocked)

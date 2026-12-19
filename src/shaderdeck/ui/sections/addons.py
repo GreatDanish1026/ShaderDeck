@@ -50,7 +50,8 @@ class RenoDXRow(Adw.ExpanderRow):
         self.file_row = Adw.ActionRow(use_markup=False, 
             title="Install from a file", subtitle="Use an .addon64, .addon32 or ZIP you already downloaded",
         )
-        self.file_row.add_suffix(button("Choose File…", self.choose_file))
+        self.file_button = button("Choose File…", self.choose_file)
+        self.file_row.add_suffix(self.file_button)
         self.add_row(self.file_row)
 
         self.nits_row = Adw.SpinRow.new_with_range(48, 4000, 50)
@@ -83,10 +84,12 @@ class RenoDXRow(Adw.ExpanderRow):
         install = page.install
         latest = page.state.artifact_versions.get(mod.url) if mod and mod.url else None
         view = renodx_view(game, install, page.health, page.renodx, latest, page.state.renodx_loaded)
+        view = page.gate(view)
         self.set_subtitle(view.subtitle)
         self.badge.show_view(view)
         set_action_button(self.action, view, self.page.emphasize_installs and not page.install_blocked)
         self.action.set_sensitive(view.action_enabled and not page.busy and not page.install_blocked)
+        self.file_button.set_sensitive(not page.busy and not page.install_blocked)
         notes = rule_notes(page.rules, "renodx")
         self.notes_row.show_notes(notes)
         self.set_enable_expansion(bool(mod or (install and install.renodx_name) or notes))
@@ -236,6 +239,7 @@ class LumaRow(Adw.ExpanderRow):
         install = page.install
         latest = page.state.artifact_versions.get(mod.url) if mod and mod.url else None
         view = luma_view(game, install, page.health, page.luma, latest, page.state.luma_loaded)
+        view = page.gate(view)
         subtitle = view.subtitle
         if mod and getattr(mod, "notes", ""):
             subtitle += f"\n{mod.notes}"

@@ -74,7 +74,10 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - `rules.py`: RHI compatibility data (`RulesService` → `RuleSet.lookup(name) -> GameRules`), bundled in
   `resources/rhi-manifest.json` (databases are download-only), refreshed from raw GitHub. `net.py`: ETag-cached HTTP, GitHub token.
   `settings.py`: `settings.json` (0600). `ui/preferences.py`: the token dialog.
-- `ui/`: window, library sidebar, game page, `sections/` (one per group), mod browser.
+- `ui/`: window, library sidebar, game page, `sections/` (one per group), mod browser. The game page has
+  "Mods" (ReShade, RenoDX, Luma, frame limiter, shader packs) and "Other Tools" (REFramework, OptiScaler,
+  ASI Loader). Every section header view goes through `GamePage.gate()` → `status.blocked_view()`, which
+  shows "Blocked" without install buttons where RHI blocks installs.
 - `host.py`: host processes/commands, via `flatpak-spawn --host` inside the sandbox.
 - `config.py`: XDG dirs; inside Flatpak, copies `~/.local/share/shaderdeck` once (marker `.migrated`).
 

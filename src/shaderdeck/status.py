@@ -6,7 +6,7 @@ one place and are covered by unit tests.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .installer import is_newer_version
 from .launchers.base import LaunchStatus, override_stems, wine_overrides
@@ -445,3 +445,16 @@ def optiscaler_name_note(note: str) -> str:
         "installed": "Installed under this name",
         "reshade": "ReShade uses this name: it moves to ReShade64.dll and loads through OptiScaler",
     }.get(note, "If OptiScaler doesn't load, try another name")
+
+
+def blocked_view(view: ComponentView, offers_install: bool = False) -> ComponentView:
+    """A component in a game where RHI blocks installs (noAddonReShadeGames: anti-cheat).
+
+    Not installed: a neutral "Blocked" badge and no button (the page's callout says why).
+    Installed: unchanged except that installs, updates and repairs are switched off; removal stays.
+    offers_install: the row's installs live in its sub-rows (frame limiter), not its header button."""
+    if view.removable:
+        return replace(view, action_enabled=False)
+    if not view.action and not offers_install:
+        return view  # "No match" and the like: nothing is being withheld
+    return replace(view, badge="Blocked", tone=NEUTRAL, action=None, action_enabled=False)

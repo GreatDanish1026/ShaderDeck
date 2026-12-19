@@ -18,7 +18,7 @@ from ..rules import GameRules, rules_executable
 from ..safe_launch import game_process_running, launch_uri
 from ..status import (
     ModMatch, callout_text, install_blocked_reason, install_warnings, is_source_fallback, match_luma_mod,
-    match_renodx, needs_reframework_first, next_repair_component, quick_setup_offers_renodx,
+    ComponentView, blocked_view, match_renodx, needs_reframework_first, next_repair_component, quick_setup_offers_renodx,
 )
 from ..updates import installed_reshade_target, launch_dlls
 from ..vulkan import VULKAN_PROXY
@@ -163,6 +163,8 @@ class GamePage(Gtk.Box):
         content.append(self._quick_setup())
 
         self.mods_group = Adw.PreferencesGroup(title="Mods")
+        self.tools_group = Adw.PreferencesGroup(
+            title="Other Tools", description="Mod loaders and upscalers. They work with or without ReShade.")
         self.reshade_row = ReShadeRow(self)
         self.renodx_row = RenoDXRow(self)
         self.luma_row = LumaRow(self)
@@ -171,10 +173,12 @@ class GamePage(Gtk.Box):
         self.reframework_row = ReFrameworkRow(self)
         self.asi_row = AsiLoaderRow(self)
         self.optiscaler_row = OptiScalerRow(self)
-        for row in (self.reframework_row, self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row,
-                    self.shaders_row, self.optiscaler_row, self.asi_row):
+        for row in (self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row, self.shaders_row):
             self.mods_group.add(row)
         content.append(self.mods_group)
+        for row in (self.reframework_row, self.optiscaler_row, self.asi_row):
+            self.tools_group.add(row)
+        content.append(self.tools_group)
 
         self.launch_group = LaunchGroup(self)
         content.append(self.launch_group)
@@ -428,6 +432,10 @@ class GamePage(Gtk.Box):
     def install_blocked(self) -> bool:
         return bool(install_blocked_reason(self.rules))
 
+    def gate(self, view: ComponentView, offers_install: bool = False) -> ComponentView:
+        """Every section's header goes through this: RHI may block installs in this game."""
+        return blocked_view(view, offers_install) if self.install_blocked else view
+
     def _plan_renodx_settings(self) -> None:
         game, mod = self.game, self.renodx.mod
         self.renodx_settings = ""
@@ -544,6 +552,7 @@ class GamePage(Gtk.Box):
                         self.launch_group, self.maintenance_group):
             section.refresh()
         self.mods_group.set_sensitive(not self.safe_active)
+        self.tools_group.set_sensitive(not self.safe_active)
 
     def _refresh_setup(self, install: GameInstall | None) -> None:
         game = self.game

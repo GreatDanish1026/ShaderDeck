@@ -137,6 +137,7 @@ class ReShadeRow(Adw.ExpanderRow):
             game, install, page.health, self.selected_channel(), page.state.latest_reshade,
             page.state.latest_nightly, page.target_label(), new_target,
         )
+        view = page.gate(view)
         self.set_subtitle(view.subtitle)
         self.notes_row.show_notes(rule_notes(page.rules, "reshade"))
         self.badge.show_view(view)

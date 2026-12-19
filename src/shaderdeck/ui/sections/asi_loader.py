@@ -109,6 +109,7 @@ class AsiLoaderRow(Adw.ExpanderRow):
         plugins = asi_loader.count_plugins(game.executable.parent)
         latest = page.state.artifact_versions.get(asi_loader.url(bits))
         view = asi_view(game, install, page.health, latest, plugins)
+        view = page.gate(view)
         self.set_subtitle(view.subtitle)
         self.badge.show_view(view)
         self._refresh_names(bits)

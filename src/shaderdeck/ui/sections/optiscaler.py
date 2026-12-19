@@ -130,6 +130,7 @@ class OptiScalerRow(Adw.ExpanderRow):
             return
         latest = page.state.artifact_versions.get(optiscaler.LATEST_URL)
         view = optiscaler_view(game, install, page.health, latest)
+        view = page.gate(view)
         self.set_subtitle(view.subtitle)
         self.badge.show_view(view)
         self._refresh_names(page.selected_proxy() == VULKAN_PROXY)

@@ -240,3 +240,17 @@ class AsiViewTests(unittest.TestCase):
         self.assertIsNone(asi_name_action(None, "winmm.dll"))
         self.assertTrue(asi_plugins_text(0).startswith("No plugins yet"))
         self.assertTrue(asi_plugins_text(2).startswith("2 plugins"))
+
+
+class BlockedViewTests(unittest.TestCase):
+    def test_blocked(self):
+        from shaderdeck.status import ComponentView, blocked_view
+        offered = blocked_view(ComponentView("Available", "accent", "Mod · Working", "Install with ReShade", True))
+        self.assertEqual((offered.badge, offered.tone, offered.action, offered.subtitle),
+                         ("Blocked", "neutral", None, "Mod · Working"))
+        installed = blocked_view(ComponentView("New release", "accent", "x", "Update", True, removable=True))
+        self.assertEqual((installed.badge, installed.action, installed.action_enabled), ("New release", "Update", False))
+        no_match = ComponentView("No match", "neutral", "No RenoDX mod for this game yet.")
+        self.assertIs(blocked_view(no_match), no_match)
+        limiter = blocked_view(ComponentView("Optional", "neutral", "ReLimiter or Display Commander…"), offers_install=True)
+        self.assertEqual(limiter.badge, "Blocked")
