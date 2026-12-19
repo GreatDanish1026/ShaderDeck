@@ -10,12 +10,18 @@ def _xdg(variable: str, fallback: str) -> Path:
 
 
 def data_dir() -> Path:
+    # Explicit folders win: Flatpak overrides XDG_DATA_HOME, and tools/sandbox.py must never
+    # reach the real install records.
+    if os.environ.get("SHADERDECK_DATA_DIR"):
+        return Path(os.environ["SHADERDECK_DATA_DIR"])
     path = _xdg("XDG_DATA_HOME", ".local/share") / "shaderdeck"
     _migrate_host_data(path)
     return path
 
 
 def cache_dir() -> Path:
+    if os.environ.get("SHADERDECK_CACHE_DIR"):
+        return Path(os.environ["SHADERDECK_CACHE_DIR"])
     return _xdg("XDG_CACHE_HOME", ".cache") / "shaderdeck"
 
 

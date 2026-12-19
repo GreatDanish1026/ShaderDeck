@@ -24,6 +24,7 @@ from ..safe_launch import SafeLaunchError, game_process_running, launch_uri
 from ..services import Services
 from ..shaders import PACKS_BY_ID
 from ..updates import artifact_update_state, installed_reshade_target, resolve_luma, resolve_renodx
+from .application import sandboxed
 from .game_page import (
     GamePage, install_asi, install_limiter, install_optiscaler, install_reframework, install_reshade_channel,
 )
@@ -35,7 +36,7 @@ from .widgets import button, confirm, message, open_file, run_in_background
 
 class ShaderDeckWindow(Adw.ApplicationWindow):
     def __init__(self, application: Adw.Application, services: Services | None = None):
-        super().__init__(application=application, title="ShaderDeck")
+        super().__init__(application=application, title="ShaderDeck Sandbox" if sandboxed() else "ShaderDeck")
         self.set_default_size(1180, 780)
         self.set_size_request(360, 480)
         self.services = services or Services()
@@ -61,7 +62,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         # Sidebar
         sidebar = Adw.ToolbarView()
         header = Adw.HeaderBar()
-        header.set_title_widget(Adw.WindowTitle(title="ShaderDeck"))
+        header.set_title_widget(Adw.WindowTitle(title="ShaderDeck",
+                                                subtitle="Sandbox · fake games" if sandboxed() else ""))
         header.pack_start(button("", self.pick_executable, icon="list-add-symbolic", flat=True,
                                  tooltip="Add a game executable"))
         menu = Gio.Menu()

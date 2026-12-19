@@ -15,6 +15,11 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - Work happens on branch `ux-overhaul` (not pushed). Commit or push only when the owner asks.
 - Never write to the owner's real game folders, prefixes or launcher configs while testing: use a temporary
   `XDG_DATA_HOME`/`XDG_CACHE_HOME` and a synthetic game (fake PE `.exe` under a temp dir).
+- `tools/sandbox.py [--flatpak] [--reset] [--checklist]`: the owner's manual test bed. Runs the app with
+  `HOME` set to `~/.cache/shaderdeck-sandbox/home` (a fake Lutris library of 8 games, incl. Cyberpunk and
+  HELLDIVERS 2 for RHI rules), `SHADERDECK_SANDBOX=1` (separate instance, "Sandbox" in the header; refuses to
+  start if data/cache would leave the sandbox) and `SHADERDECK_DATA_DIR`/`SHADERDECK_CACHE_DIR` (Flatpak
+  ignores XDG_* overrides). Its CHECKLIST also lists the checks that need a real game.
 - Only use libadwaita widgets up to 1.8 (the Flatpak runtime); the host has 1.10.
 - Row text that can contain `&` must not be parsed as markup: create rows with `use_markup=False`, then
   call `set_title`/`set_subtitle` (constructor properties are applied before `use_markup`).

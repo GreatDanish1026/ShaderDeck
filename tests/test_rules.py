@@ -266,3 +266,13 @@ class RateLimitTests(unittest.TestCase):
         for bad in ({}, [], {"resources": {"core": {"remaining": "x", "limit": 60}}}):
             with self.assertRaises(ValueError):
                 net.parse_rate_limit(bad)
+
+
+class ConfigFolderTests(unittest.TestCase):
+    def test_explicit_folders_win(self):
+        from unittest import mock
+        from shaderdeck import config
+        with mock.patch.dict("os.environ", {"SHADERDECK_DATA_DIR": "/sandbox/data", "SHADERDECK_CACHE_DIR": "/sandbox/cache",
+                                            "XDG_DATA_HOME": "/elsewhere", "FLATPAK_ID": "x"}):
+            self.assertEqual(config.data_dir(), Path("/sandbox/data"))
+            self.assertEqual(config.cache_dir(), Path("/sandbox/cache"))

@@ -68,10 +68,10 @@ class LutrisLaunchManager(DocumentLaunchManager):
     def summary(self, document: dict[str, Any], game: Game) -> str | None:
         parts = []
         overrides = self.get(document, ("wine", "overrides"))
-        if isinstance(overrides, dict) and overrides:
+        if overrides != MISSING and isinstance(overrides, dict) and overrides:
             parts.append("Overrides " + ", ".join(f"{key}={value}" for key, value in overrides.items()))
         env = self.get(document, ("system", "env"))
-        if isinstance(env, dict) and env:
+        if env != MISSING and isinstance(env, dict) and env:
             parts.append(" ".join(f"{key}={value}" for key, value in env.items()))
         return " · ".join(parts) or None
 

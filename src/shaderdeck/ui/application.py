@@ -1,6 +1,9 @@
 """Application entry point and stylesheet."""
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -8,6 +11,11 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, Gtk  # noqa: E402
 
 APP_ID = "io.github.shaderdeck.ShaderDeck"
+
+
+def sandboxed() -> bool:
+    """Started by tools/sandbox.py: fake games, and a separate instance from the real app."""
+    return bool(os.environ.get("SHADERDECK_SANDBOX"))
 
 CSS = """
 .game-title { font-size: 26pt; font-weight: 800; line-height: 1.1; }
@@ -37,9 +45,18 @@ CSS = """
 
 class ShaderDeckApplication(Adw.Application):
     def __init__(self) -> None:
-        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        # The sandbox must never hand its window over to a real ShaderDeck that is already open.
+        flags = Gio.ApplicationFlags.NON_UNIQUE if sandboxed() else Gio.ApplicationFlags.DEFAULT_FLAGS
+        super().__init__(application_id=APP_ID, flags=flags)
 
     def do_startup(self) -> None:
+        if sandboxed():
+            from .. import config
+
+            home = Path.home().resolve()
+            for folder in (config.data_dir(), config.cache_dir()):
+                if not folder.resolve().is_relative_to(home):
+                    raise SystemExit(f"Sandbox refused to start: {folder} is outside the sandbox ({home})")
         Adw.Application.do_startup(self)
         provider = Gtk.CssProvider()
         provider.load_from_string(CSS)

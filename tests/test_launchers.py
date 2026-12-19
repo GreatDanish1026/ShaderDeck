@@ -140,6 +140,12 @@ class LutrisLaunchTests(unittest.TestCase):
         self.manager.remove(self.game)
         self.assertEqual(yaml.safe_load(self.config.read_text()), self.original)
 
+    def test_summary_of_a_game_without_options(self):
+        self.config.write_text(yaml.safe_dump({"game": {"exe": "game.exe"}}))
+        self.assertIsNone(self.manager.status(self.game).current)
+        self.manager.apply(self.game, "dxgi.dll")
+        self.assertIn("Overrides dxgi=n,b", self.manager.status(self.game).current)
+
     def test_conflict_on_the_second_dll(self):
         self.original["wine"]["overrides"] = {"dinput8": "b"}
         self.config.write_text(yaml.safe_dump(self.original))
