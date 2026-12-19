@@ -17,6 +17,7 @@ The application is designed for Bazzite and other gaming-focused Linux distribut
 - Downloads the latest official ReShade full-add-on package and selects its 32-bit or 64-bit DLL from the game's PE header.
 - Supports per-game Stable and Nightly ReShade channels; Nightly follows successful upstream builds and verifies published artifact digests when available.
 - Imports reusable ReShade INI templates, merges only their declared settings, preserves unrelated game configuration, and can restore the exact pre-template file.
+- Accepts drag-and-drop INI templates, contextual RenoDX add-on/ZIP packages, and Windows game executables with a clear highlighted drop target.
 - Supports DX9, DX10, DX11, DX12, and OpenGL proxy DLL names.
 - Reads the current RenoDX mod wiki, caches it for offline use, and matches it to installed game names.
 - Loads a strict, schema-versioned game manifest for curated store IDs, title aliases, component mappings, and optional SHA-256 checksums. A validated remote revision is cached while the bundled manifest remains the offline fallback.
@@ -93,6 +94,7 @@ Install state is stored in `$XDG_DATA_HOME/shaderdeck/installs.json`, launch-opt
 - `src/shaderdeck/launch_options.py` — safe Steam Proton launch-option editing and restoration
 - `src/shaderdeck/reshade_channels.py` — Stable/Nightly channel discovery and verified Nightly artifacts
 - `src/shaderdeck/ini_templates.py` — validated reusable ReShade INI template library
+- `src/shaderdeck/drop_imports.py` — safe drag-and-drop file classification
 - `src/shaderdeck/safe_launch.py` — transactional mod disabling, launcher targets, and recovery
 - `src/shaderdeck/updates.py` — shared update matching and installed-target preservation
 - `src/shaderdeck/app.py` — GTK/libadwaita interface

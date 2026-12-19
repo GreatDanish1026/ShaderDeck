@@ -26,6 +26,9 @@ from .config import cache_dir, data_dir
 from .discovery import (
     detect_engine, discover_games, executable_labels, find_windows_executables,
 )
+from .drop_imports import (
+    GAME_EXECUTABLE, RENODX_PACKAGE, RESHADE_TEMPLATE, classify_dropped_file,
+)
 from .installer import (
     FileConflict, InstallError, InstallStore, Installer, is_newer_version,
     pe_architecture, remote_artifact_version,
@@ -57,6 +60,7 @@ CSS = b"""
 .status-idle { color: alpha(@window_fg_color, .64); background: alpha(@window_fg_color, .08); }
 .game-row { padding: 9px 10px; border-radius: 10px; }
 .warning-card { padding: 14px; border-radius: 12px; color: #f9c440; background: alpha(#f9c440, .10); }
+.drop-ready { box-shadow: inset 0 0 0 3px @accent_color; }
 """
 
 UPDATE_CACHE_SECONDS = 15 * 60
@@ -152,6 +156,56 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         toolbar.set_content(paned)
         self.toasts.set_child(toolbar)
         self.set_content(self.toasts)
+        drop_target = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop_target.connect("enter", self._drag_enter)
+        drop_target.connect("leave", self._drag_leave)
+        drop_target.connect("drop", self._files_dropped)
+        self.add_controller(drop_target)
+
+    def _drag_enter(self, *_: object) -> Gdk.DragAction:
+        self.toasts.add_css_class("drop-ready")
+        return Gdk.DragAction.COPY
+
+    def _drag_leave(self, *_: object) -> None:
+        self.toasts.remove_css_class("drop-ready")
+
+    def _files_dropped(
+        self, _target: Gtk.DropTarget, value: Gdk.FileList, _x: float, _y: float,
+    ) -> bool:
+        self.toasts.remove_css_class("drop-ready")
+        files = list(value.get_files())
+        if len(files) != 1:
+            self._toast("Drop one supported file at a time")
+            return False
+        local = files[0].get_path()
+        if not local:
+            self._toast("Only local files can be imported")
+            return False
+        self._handle_dropped_file(Path(local))
+        return True
+
+    def _handle_dropped_file(self, path: Path) -> None:
+        kind = classify_dropped_file(path)
+        if kind == RESHADE_TEMPLATE:
+            self._import_reshade_template(path)
+            return
+        if kind == GAME_EXECUTABLE:
+            self._add_custom_executable(path)
+            return
+        if kind == RENODX_PACKAGE:
+            if self.safe_mode.active():
+                self._error("Restore the active safe-mode session before installing an add-on.")
+            elif not self.current or not self.current.is_ready:
+                self._error("Select a Windows game before dropping a RenoDX package.")
+            elif not self.current_mod:
+                self._error(
+                    "No RenoDX match or engine fallback is selected for this game. "
+                    "ShaderDeck will not guess where an unrecognized package belongs."
+                )
+            else:
+                self._confirm_install("renodx", path)
+            return
+        self._toast("Unsupported file; use an INI, RenoDX add-on/ZIP, or Windows EXE")
 
     def _sidebar(self) -> Gtk.Widget:
         sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -1656,8 +1710,11 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             return
         if not selected:
             return
+        self._import_reshade_template(Path(selected))
+
+    def _import_reshade_template(self, selected: Path) -> None:
         try:
-            imported = self.template_library.import_template(Path(selected))
+            imported = self.template_library.import_template(selected)
         except Exception as error:
             self._error(str(error))
             return
@@ -1981,9 +2038,20 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             return
         if not path:
             return
-        executable = Path(path)
+        self._add_custom_executable(Path(path))
+
+    def _add_custom_executable(self, executable: Path) -> None:
+        try:
+            pe_architecture(executable)
+        except (OSError, InstallError) as error:
+            self._error(f"{executable.name} is not a supported Windows game executable: {error}")
+            return
+        game_id = f"custom:{executable}"
+        if any(game.id == game_id for game in self.games):
+            self._toast(f"{executable.stem} is already in the game library")
+            return
         game = Game(
-            id=f"custom:{executable}", name=executable.stem, store="Custom",
+            id=game_id, name=executable.stem, store="Custom",
             install_dir=executable.parent, executable=executable,
             executables=find_windows_executables(executable.parent),
         )
@@ -1994,6 +2062,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.games.sort(key=lambda item: item.name.casefold())
         self._save_custom_games()
         self._fill_game_list()
+        self._toast(f"Added {game.name}")
 
     def _open_mod_source(self, *_: object) -> None:
         if self.current_mod and self.current_mod.source_url:
