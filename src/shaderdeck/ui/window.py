@@ -21,6 +21,7 @@ from ..downloads import downloads_dir
 from ..manifest import GameManifest
 from ..models import Game, LumaMod, RenoDxMod
 from ..reshade_channels import NightlyBuild
+from ..host import running_names
 from ..safe_launch import SafeLaunchError, can_launch, game_process_running, launch_command, launch_uri
 from ..services import Services
 from ..shaders import PACKS_BY_ID
@@ -504,9 +505,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             stored_release = getattr(install, f"{component}_release") if install else None
             # Older records did not keep their source identity; adopt a baseline.
             if install and name and release and (stored_url is None or (stored_url == url and stored_release is None)):
-                setattr(install, f"{component}_url", url)
-                setattr(install, f"{component}_release", release)
-                self.services.store.save(install)
+                self.services.store.update(game_id, lambda current: (
+                    setattr(current, f"{component}_url", url), setattr(current, f"{component}_release", release)))
             self.state.changed("versions")
 
         def failed(_error: BaseException) -> None:
@@ -600,7 +600,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                         components.append(("limiter", limiter.url(pe_architecture(game.executable)), None))
                     except (OSError, InstallError, ValueError):
                         notes.append(f"{game.name}: could not check the frame limiter")
-                baseline = False
+                baseline: dict[str, str] = {}
                 for component, url, mod in components:
                     if not url:
                         continue
@@ -619,11 +619,15 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                     if state == "baseline":
                         setattr(install, f"{component}_url", url)
                         setattr(install, f"{component}_release", release)
-                        baseline = True
+                        baseline[f"{component}_url"] = url
+                        baseline[f"{component}_release"] = release
                     elif state == "update":
                         updates.append(PendingUpdate(game, component, release, mod))
                 if baseline:
-                    services.store.save(install)
+                    # `install` was read before the checks (seconds ago): set only these fields on the current
+                    # record, or an install that finished meanwhile would lose its files from the record.
+                    services.store.update(game.id, lambda current, fields=baseline: [
+                        setattr(current, key, value) for key, value in fields.items()])
                 if install.shader_packs:
                     try:
                         for pack_id, commit in services.shaders.updates(install).items():
@@ -690,15 +694,20 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         UpdatesDialog(self, updates, self._run_updates).present(self)
 
     def _update_automatically(self, updates: list[PendingUpdate]) -> None:
-        """Settings › automatic updates: everything the startup check found, except in running games."""
-        running: set[str] = set()
-        for update in updates:
-            executable = update.game.executable
-            if update.game.id not in running and executable and game_process_running(executable):
-                running.add(update.game.id)
-        wanted = [update for update in updates if update.game.id not in running]
-        if wanted:
-            self._run_updates(wanted, automatic=True)
+        """Settings › automatic updates: everything the startup check found, except in running games.
+
+        Which games run is one look at the process list, off the main thread (in the Flatpak it's a host
+        command, which can take seconds)."""
+        names = {update.game.executable.name for update in updates if update.game.executable}
+
+        def done(value: object) -> None:
+            running: set[str] = value  # type: ignore[assignment]
+            wanted = [update for update in updates
+                      if not (update.game.executable and update.game.executable.name in running)]
+            if wanted:
+                self._run_updates(wanted, automatic=True)
+
+        run_in_background(lambda: running_names(names, any_argument=True), done, lambda _error: None)
 
     def _run_updates(self, updates: list[PendingUpdate], automatic: bool = False) -> None:
         self.update_banner.set_revealed(False)
@@ -713,9 +722,10 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             completed, failures = [], []
             current_game: str | None = None
             changed: list[PendingUpdate] = []
+            snapshotted = False
 
             def seal() -> None:
-                if current_game is not None:
+                if current_game is not None and snapshotted:
                     game = next(update.game for update in updates if update.game.id == current_game)
                     services.rollback.seal(game, [update.component for update in changed],
                                            [self._update_name(update) for update in changed])
@@ -724,7 +734,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                 if update.game.id != current_game:
                     seal()
                     current_game, changed = update.game.id, []
-                    services.rollback.snapshot(update.game)
+                    # No snapshot (it couldn't be exported): no undo point for this game, rather than a wrong one.
+                    snapshotted = services.rollback.snapshot(update.game)
                 step = self.progress_reporter(f"{number} of {len(updates)} · " if len(updates) > 1 else "")
                 step(f"Updating {update.label} for {update.game.name}…")
                 try:
@@ -810,7 +821,11 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         if not can_launch(game) or not game.executable:
             self.error("This game has no launcher ShaderDeck can start it through.")
             return
-        if game_process_running(game.executable):
+        run_in_background(lambda: game_process_running(game.executable), lambda running: self._safe_launch_checked(
+            game, bool(running)), lambda error: self.error(str(error)))
+
+    def _safe_launch_checked(self, game: Game, running: bool) -> None:
+        if running:
             self.error("The game is already running. Close it first.")
             return
         try:

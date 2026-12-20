@@ -11,6 +11,7 @@ recorded in GameInstall.addons (id -> release fingerprint, see installer.remote_
 from __future__ import annotations
 
 import configparser
+import dataclasses
 import re
 import urllib.parse
 import zipfile
@@ -231,7 +232,39 @@ def addon_files(archive: zipfile.ZipFile, bits: int) -> list[tuple[zipfile.ZipIn
             from .installer import InstallError
             raise InstallError("The add-on expands beyond the safe size limit")
         result.append((item, kind, relative))
-    return result
+    return _one_per_name(result, bits)
+
+
+_BITNESS_FOLDERS = {64: {"x64", "64", "win64", "64bit", "64-bit", "amd64"},
+                    32: {"x86", "32", "win32", "32bit", "32-bit", "i386"}}
+
+
+def _one_per_name(files: list, bits: int) -> list:
+    """Files land by name alone, so two members with one name would overwrite each other (the last one in the
+    zip winning). Identical copies are fine. Add-on builds for both bitnesses under one name: take the one in the
+    game's folder (x64/x86…). Anything else ambiguous is refused rather than guessed."""
+    from .installer import InstallError
+
+    groups: dict[tuple[str, str], list] = {}
+    for entry in files:
+        groups.setdefault((entry[1], entry[2].name.casefold()), []).append(entry)
+    chosen = []
+    for (kind, name), entries in groups.items():
+        if len(entries) == 1 or len({(entry[0].CRC, entry[0].file_size) for entry in entries}) == 1:
+            # One file, or identical copies (VREM ships the same build in bin/ and bin-mt/): nothing to choose.
+            chosen.append(entries[0])
+            continue
+        if kind == "addon":
+            matching = [entry for entry in entries if any(
+                part.casefold() in _BITNESS_FOLDERS[bits]
+                for part in PurePosixPath(entry[0].filename.replace("\\", "/")).parts[:-1])]
+            if len(matching) == 1:
+                chosen.append(matching[0])
+                continue
+        raise InstallError(f"The add-on's download has more than one file named {entries[0][2].name}, "
+                           "so ShaderDeck can't tell which to install")
+    order = {id(entry): index for index, entry in enumerate(files)}
+    return sorted(chosen, key=lambda entry: order[id(entry)])
 
 
 class AddonService:
@@ -265,7 +298,7 @@ class AddonService:
         import tempfile
         from pathlib import Path
 
-        from .installer import InstallError, pe_architecture, remote_artifact_version
+        from .installer import InstallError, pe_architecture, remote_artifact_version, sha256
         from .limiters import is_pe_file
         from .shaders import ShaderPackService, ensure_search_paths
 
@@ -311,12 +344,23 @@ class AddonService:
             else:
                 raise InstallError(f"The downloaded {addon.name} is not a ReShade add-on")
             # Only one add-on of a group (same file names, e.g. the REST forks) per game: switching
-            # removes the other one first.
-            for other in [key for key in install.addons if key != addon.id]:
-                known = self.find(other)
-                if addon.group and known and known.group == addon.group:
-                    self.remove(game, other)
-                    install = installer.store.get(game.id) or install
+            # removes the other one first. Check the new one can go in before that, as if the other were
+            # already gone, so a conflict (or a cancelled prompt) leaves the old one installed.
+            outgoing = [key for key in install.addons if key != addon.id and addon.group
+                        and (known := self.find(key)) and known.group == addon.group]
+            if outgoing:
+                leaving = {f"{COMPONENT_PREFIX}{key}" for key in outgoing}
+                probe = dataclasses.replace(install, files=[item for item in install.files
+                                                            if item.component not in leaving])
+                vanishing = {Path(item.path) for item in install.files if item.component in leaving
+                             and Path(item.path).is_file() and sha256(Path(item.path)) == item.sha256}
+                for _copy, target in staged:
+                    installer._claim_dll(probe, target, addon.component)
+                installer._preflight_all([target for _copy, target in staged if target not in vanishing],
+                                         probe, allow_backup)
+            for other in outgoing:
+                self.remove(game, other)
+                install = installer.store.get(game.id) or install
             for _copy, target in staged:
                 installer._claim_dll(install, target, addon.component)
             installer._preflight_all([target for _copy, target in staged], install, allow_backup)

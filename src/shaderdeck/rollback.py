@@ -54,6 +54,9 @@ class RollbackService:
             self.backups.export(game, partial)
         except Exception:  # noqa: BLE001 - an update without an undo point is still an update
             partial.unlink(missing_ok=True)
+            # The previous update's snapshot must not be sealed as this one's: undo would then also roll back
+            # that earlier update.
+            self.discard(game.id)
             return False
         partial.replace(archive)
         meta.unlink(missing_ok=True)  # not sealed yet: no undo until the update finishes
@@ -96,15 +99,17 @@ class RollbackService:
         if not rollback:
             raise RuntimeError("There's no update to undo for this game")
         archive, _meta = self._paths(game.id)
+        snapshot_paths = self._snapshot_paths(game, archive)
+        # Restore first: it checks every file (manifest, checksums, roots) before writing any, so a damaged
+        # snapshot or a moved prefix fails here with the game untouched.
+        self.backups.restore(game, archive, keep_settings=True)
         install = self.installer.store.get(game.id)
         if install:
             # Files the update added (a newer pack revision with new effects, a renamed add-on file) aren't in
-            # the snapshot; restore alone would leave them. Edited files are kept, as everywhere else.
-            snapshot_paths = self._snapshot_paths(game, archive)
+            # the snapshot; restore alone leaves them. Edited files are kept, as everywhere else.
             for component in rollback.components:
                 self.installer._remove_stale_component_files(install, component, snapshot_paths)
             self.installer.store.save(install)
-        self.backups.restore(game, archive, keep_settings=True)
         self.discard(game.id)
 
     def _snapshot_paths(self, game: Game, archive: Path) -> set[Path]:

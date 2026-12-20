@@ -230,6 +230,19 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   `.addon/.addon32/.addon64`. Archive members with `..`/absolute paths are skipped or refused; backup restore
   resolves symlinks and checks the target stays in the game/prefix root.
 - New components must be added to `backups._manifest`'s `allowed_components`, or their backups won't restore.
+
+## Rules from the full code review (2026-12-20)
+
+- `InstallStore` is shared across threads: it holds a lock and writes through `mkstemp`. A worker that read a record
+  earlier must not `save()` it back: use `store.update(game_id, change)`, which re-reads under the lock.
+- Process checks: `host.running_names(names)` looks once at the process list (one `ps` in the Flatpak, a host command
+  that can take seconds). Call it off the main thread; it matches names with spaces against whole `ps` lines.
+- Undo restores first (restore validates everything before writing) and only then removes files the update added.
+  A failed snapshot discards the previous one, and Update All seals only games whose snapshot succeeded.
+- Changing a layered ReShade.ini outside `_record_copy` (packs, add-ons: `ShaderPackService._refresh_ini_record`)
+  drops its pre-layer snapshot when the content changed.
+- Group switches (REST variants) check the new add-on can install before removing the old one. Add-on zips: one
+  file per name (identical copies are fine, x64/x86 folders pick by bitness, anything else is refused).
 - Known and accepted: the Flatpak's `--talk-name=org.freedesktop.Flatpak` (host commands for Steam shutdown,
   bottles-cli, process checks) plus `--filesystem=home` means the sandbox doesn't confine the app; Flathub
   review will ask about it. Downloads have no signatures beyond TLS (none of the upstreams publish any).

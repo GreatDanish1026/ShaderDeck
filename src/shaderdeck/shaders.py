@@ -328,11 +328,25 @@ class ShaderPackService:
 
     @staticmethod
     def _refresh_ini_record(install: GameInstall, ini: Path) -> None:
-        install.files = [
-            ManagedFile(item.path, item.component, sha256(ini), item.backup, item.previous_component)
-            if Path(item.path) == ini else item
-            for item in install.files
-        ]
+        """Record ReShade.ini as it is now (search paths just added, maybe edits made in game).
+
+        If it is layered over another component's copy (RenoDX over ReShade) and has changed, its snapshot
+        from before the layer goes, as `Installer._record_copy` does: restoring it on removal would undo those
+        changes (the user's presets and hotkeys, these search paths). Removal then hands the file back as it is."""
+        if not ini.is_file():
+            return
+        current = sha256(ini)
+        files = []
+        for item in install.files:
+            if Path(item.path) != ini:
+                files.append(item)
+                continue
+            backup = item.backup
+            if item.previous_component and current != item.sha256 and backup:
+                Path(backup).unlink(missing_ok=True)
+                backup = None
+            files.append(ManagedFile(item.path, item.component, current, backup, item.previous_component))
+        install.files = files
 
     @staticmethod
     def _prune_empty(folder: Path) -> None:
