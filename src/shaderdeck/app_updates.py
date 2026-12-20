@@ -27,9 +27,13 @@ RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 METAINFO_URL = f"https://raw.githubusercontent.com/{REPO}/{{tag}}/data/{APP_ID}.metainfo.xml"
 CHECK_EVERY = 24 * 60 * 60
 
-FLATHUB = "flathub"
+FLATHUB = "flathub"  # installed from a remote a software center updates: Flathub or ShaderDeck's own repository
 FLATPAK = "flatpak"
 SOURCE = "source"
+# ShaderDeck's own Flatpak repository on GitHub Pages: the remote name its .flatpakref and .flatpakrepo suggest
+# (a .flatpak bundle's origin is "shaderdeck-origin", which isn't a remote anything updates from).
+REPO_REMOTE = "shaderdeck"
+STORE_REMOTES = ("flathub", "flathub-beta", REPO_REMOTE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,17 +62,18 @@ def is_newer(available: str, current: str) -> bool:
 
 @functools.cache
 def install_kind() -> str:
-    """FLATHUB (the software center updates it), FLATPAK (a bundle or local build) or SOURCE.
+    """FLATHUB (Flathub or ShaderDeck's own repository: the software center updates it), FLATPAK (a bundle or
+    local build) or SOURCE.
 
-    Asked once per run (it runs a host command). Only a remote that really is Flathub counts: when the
-    host can't be asked, checking anyway is better than going silent."""
+    Asked once per run (it runs a host command). Only those remotes count: when the host can't be asked,
+    checking anyway is better than going silent."""
     if not in_flatpak():
         return SOURCE
     try:
         origin = run_host(["flatpak", "info", "--show-origin", APP_ID], timeout=5).stdout.strip()
     except Exception:  # noqa: BLE001
         return FLATPAK
-    return FLATHUB if origin.casefold() in ("flathub", "flathub-beta") else FLATPAK
+    return FLATHUB if origin.casefold() in STORE_REMOTES else FLATPAK
 
 
 def release_notes(metainfo: str, version: str) -> str:

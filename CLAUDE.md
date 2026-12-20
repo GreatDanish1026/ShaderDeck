@@ -129,7 +129,9 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
     everything except games whose exe is running (`game_process_running`).
 - `app_updates.py` (2026-12-20): ShaderDeck's own update check. Newest tag from `releases/latest` (redirect, no
   API), notes from `data/<id>.metainfo.xml` at that tag (raw GitHub), at most once a day (`cache/app-update.json`).
-  Flathub installs (`flatpak info --show-origin` on the host = flathub) never check: the software center does.
+  Flathub installs and installs from our own repository (`flatpak info --show-origin` on the host = flathub or
+  `shaderdeck`, `STORE_REMOTES`) never check: the software center does. A `.flatpak` bundle's origin is
+  `shaderdeck-origin` and does check.
   Others get `window.app_banner` (content pane) → Details dialog: Open Release Page / Later / Skip This Version
   (`settings.skipped_app_version`). Never downloads or installs itself. Preferences › Updates has the switch
   (`settings.check_app_updates`, on) and Check Now (reports "Couldn't reach GitHub" rather than "up to date").
@@ -137,7 +139,8 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   Release steps: bump `__version__`, add `<release version=… date=…>` with a `<description>` to the metainfo
   (that's the What's New text), commit, tag `vX.Y.Z`, push the tag, create the GitHub release and attach
   the `.flatpak` bundle (`flatpak build-bundle ~/.local/share/flatpak/repo ShaderDeck.flatpak
-  io.github.GreatDanish1026.ShaderDeck`).
+  io.github.GreatDanish1026.ShaderDeck`). Publishing a full release also deploys the signed Flatpak repository
+  on GitHub Pages (`.github/workflows/flatpak-repo.yml`, `packaging/repo/`; see its README for the signing key).
 - `nexus.py` (Tier 2 item 9, 2026-12-20): Nexus Mods with a personal API key (`settings.nexus_api_key`,
   `nexus_account` = (name, premium) from `users/validate.json`; Preferences › Nexus Mods). No SSO: it needs an
   app registered with Nexus (RHI's slug is RHI's own). `NexusClient` sends `apikey` + `Application-Name`;

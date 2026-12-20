@@ -11,6 +11,19 @@ distributions, and it follows your desktop's theme.
 > ReShade with add-on support, RenoDX and the other tools here are for **single-player** games. They can
 > trigger anti-cheat. ShaderDeck warns you about games that use VAC and never tries to get around anti-cheat.
 
+## Install
+
+Get it from ShaderDeck's Flatpak repository, and Bazaar, GNOME Software or KDE Discover keep it up to date:
+
+```bash
+flatpak install --user https://greatdanish1026.github.io/ShaderDeck/shaderdeck.flatpakref
+```
+
+Or open [the repository's page](https://greatdanish1026.github.io/ShaderDeck/) and click **Install
+ShaderDeck**. The GNOME runtime it needs comes from Flathub. Each
+[GitHub release](https://github.com/GreatDanish1026/ShaderDeck/releases) also has a `ShaderDeck.flatpak`
+file, but installs from that file don't update by themselves.
+
 ## Getting started
 
 1. Open ShaderDeck. Your Steam, Heroic, Lutris and Bottles games show up on the left. Use **+** to add any
@@ -70,8 +83,8 @@ Steam for you and apply the options, and shows **Reverted** if Steam undoes them
   roll the update back from the game's Files section.
 - **History**: a per-game log of everything installed, updated or removed.
 - **ShaderDeck itself**: once a day ShaderDeck checks GitHub for a new release and shows a banner with
-  the release notes. It never downloads or installs anything itself. Flathub installs leave this to your
-  software center.
+  the release notes. It never downloads or installs anything itself. Installs from ShaderDeck's Flatpak
+  repository (or Flathub) leave this to your software center.
 
 ## Safety
 

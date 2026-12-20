@@ -15,5 +15,5 @@ sources/
 # Flatpak builds
 build-dir/
 .flatpak-builder/
-repo/
+/repo/
 *.flatpak

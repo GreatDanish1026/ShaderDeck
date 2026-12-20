@@ -78,6 +78,11 @@ class AppUpdateTests(unittest.TestCase):
             app_updates.install_kind.cache_clear()
             self.assertEqual(app_updates.install_kind(), app_updates.FLATHUB)
         app_updates.install_kind.cache_clear()
+        result.stdout = "shaderdeck\n"  # ShaderDeck's own repository, updated by the software center too
+        with patch.object(app_updates, "in_flatpak", return_value=True), \
+                patch.object(app_updates, "run_host", return_value=result):
+            self.assertEqual(app_updates.install_kind(), app_updates.FLATHUB)
+        app_updates.install_kind.cache_clear()
         result.stdout = "shaderdeck-origin\n"
         with patch.object(app_updates, "in_flatpak", return_value=True), \
                 patch.object(app_updates, "run_host", return_value=result):

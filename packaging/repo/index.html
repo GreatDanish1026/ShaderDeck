@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShaderDeck: Flatpak repository</title>
+<meta name="description" content="Install ShaderDeck from its Flatpak repository and get updates in Bazaar, GNOME Software or KDE Discover.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #fafafb; --fg: #1e1a26; --muted: #5e5c64; --card: #ffffff; --line: #deddda;
+    --accent: #6d4bb8; --accent-fg: #ffffff; --code: #f1eff6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1e1a26; --fg: #f6f5f4; --muted: #b8b5c0; --card: #241f31; --line: #3d3846;
+            --accent: #b59ae8; --accent-fg: #1e1a26; --code: #2d2838; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 16px/1.55 system-ui, -apple-system, "Cantarell", "Noto Sans", sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 48px 24px 64px; }
+  header { display: flex; gap: 20px; align-items: center; margin-bottom: 28px; }
+  header img { width: 84px; height: 84px; }
+  h1 { font-size: 2.1rem; line-height: 1.15; margin: 0; }
+  header p { margin: 4px 0 0; color: var(--muted); }
+  h2 { font-size: 1.15rem; margin: 36px 0 10px; }
+  p { margin: 0 0 12px; }
+  a { color: var(--accent); }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0 6px; }
+  .button { display: inline-block; padding: 10px 18px; border-radius: 10px; font-weight: 650;
+            text-decoration: none; background: var(--accent); color: var(--accent-fg); }
+  .button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+  .note { color: var(--muted); font-size: .93rem; }
+  pre { background: var(--code); border-radius: 10px; padding: 12px 14px; overflow-x: auto; margin: 6px 0 14px;
+        font: .9rem/1.5 ui-monospace, "Source Code Pro", monospace; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+  figure { margin: 28px 0 0; }
+  figure img { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); display: block; }
+  figcaption { color: var(--muted); font-size: .9rem; margin-top: 6px; }
+  footer { margin-top: 48px; color: var(--muted); font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icon.svg" alt="">
+    <div>
+      <h1>ShaderDeck</h1>
+      <p>Install ReShade, RenoDX, Luma and shader packs into Windows games on Linux.</p>
+    </div>
+  </header>
+
+  <p>This is ShaderDeck's own Flatpak repository. Install from it and ShaderDeck appears in Bazaar,
+     GNOME Software and KDE Discover, which keep it up to date like any other app.</p>
+
+  <h2>Install</h2>
+  <div class="card">
+    <div class="actions">
+      <a class="button" href="shaderdeck.flatpakref">Install ShaderDeck</a>
+      <a class="button secondary" href="shaderdeck.flatpakrepo">Add the repository only</a>
+    </div>
+    <p class="note">Open the downloaded file with your software center (on Bazzite: Bazaar), or use a terminal:</p>
+    <pre>flatpak install --user https://greatdanish1026.github.io/ShaderDeck/shaderdeck.flatpakref</pre>
+    <p class="note">The GNOME runtime it needs comes from Flathub. Installed ShaderDeck before from a
+       <code>.flatpak</code> file? Install it this way once to get updates; your mods and settings stay.</p>
+  </div>
+
+  <figure>
+    <img src="screenshots/1-game.png" alt="ShaderDeck showing a game with ReShade, RenoDX and shader packs installed" width="1280" height="674">
+    <figcaption>A game with ReShade, RenoDX and shader packs installed</figcaption>
+  </figure>
+
+  <h2>Before you use it</h2>
+  <p>Mods like these are for single-player games: they can trigger anti-cheat. ShaderDeck warns about games
+     that use VAC and never tries to get around anti-cheat.</p>
+
+  <footer>
+    <a href="https://github.com/GreatDanish1026/ShaderDeck">Source code and issues</a> ·
+    <a href="https://github.com/GreatDanish1026/ShaderDeck/releases">Releases</a> ·
+    GPL-3.0-or-later
+  </footer>
+</main>
+</body>
+</html>
