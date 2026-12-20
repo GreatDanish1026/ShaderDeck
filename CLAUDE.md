@@ -170,7 +170,9 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   `addon-dlssnr-linux` (GPL-3.0, `releases/latest/download/{dlssnr-linux.addon64,nvngx.dll_nrfwd.dll}`), which calls
   the model directly through a forwarder; it runs on the game's DLSS-SR output (D3D12, ReShade as dxgi.dll, 64-bit,
   RTX 40/50). `nvngx_dlssnr.dll` is NVIDIA's and not redistributable (RHI hosts builds on rhi-repo releases; we don't
-  use them): the user picks a file (`neural.looks_like_model`: MZ, >20 MB), or a game's own copy is used and never
+  use them, and the owner's request to bundle one was declined on 2026-12-20 for that reason): a copy in the Downloads folder
+  (`neural.downloaded_model(downloads_dir())`, any case) is picked up automatically before the first install in a
+  game, else the user picks a file (`neural.looks_like_model`: MZ, >20 MB), or a game's own copy is used and never
   replaced. `model_kind` compares with the one build the add-on author found stable (`TESTED_SHA256`); others
   crashed games. Record `neural_name/url/release/model`, component `"neural"`, removed with ReShade. Launch options
   add `PROTON_ENABLE_NVAPI=1` (Valve) and `PROTON_FORCE_NVAPI=1` (GE/cachyos) via `LaunchGroup.extra_env`;

@@ -125,6 +125,16 @@ class NeuralTextTests(unittest.TestCase):
         self.assertIn("dxgi.dll", neural.blockers(True, 64, True, "d3d9.dll")[0])
         self.assertIn("64-bit", neural.blockers(True, 32, True, "dxgi.dll")[0])
 
+    def test_downloaded_model(self):
+        with tempfile.TemporaryDirectory() as folder:
+            downloads = Path(folder)
+            self.assertIsNone(neural.downloaded_model(downloads))
+            self.assertIsNone(neural.downloaded_model(downloads / "missing"))
+            _pe(downloads / neural.MODEL)  # too small to be the model
+            self.assertIsNone(neural.downloaded_model(downloads))
+            found = _model(downloads / "NVNGX_DLSSNR.DLL")
+            self.assertEqual(neural.downloaded_model(downloads), found)
+
     def test_model_kind_checks_size_before_hashing(self):
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(neural.model_kind(_model(Path(folder) / neural.MODEL)), neural.MODEL_OTHER)

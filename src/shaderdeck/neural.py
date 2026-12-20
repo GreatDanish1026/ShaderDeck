@@ -10,8 +10,8 @@ directly through a forwarder whose name contains "nvngx.dll". It needs:
 - a D3D12 game with DLSS Super Resolution switched on in game (the pass runs on DLSS's output), and
   ReShade as dxgi.dll;
 - NVIDIA's model, nvngx_dlssnr.dll, beside the game. It isn't released for redistribution (the Linux
-  projects call it a leaked runtime), so ShaderDeck never downloads it: the user picks a copy they have,
-  or a DLSS 5 game's own copy is used where it is.
+  projects call it a leaked runtime), so ShaderDeck never downloads or ships it: a copy in the user's
+  Downloads folder is picked up, or the user picks one elsewhere, or a DLSS 5 game's own copy is used.
 
 https://github.com/NapXDD/addon-dlssnr-linux
 """
@@ -69,6 +69,15 @@ def looks_like_model(path: Path) -> bool:
         return path.stat().st_size > 20 * 1024 * 1024
     except OSError:
         return False
+
+
+def downloaded_model(folder: Path) -> Path | None:
+    """The model in the Downloads folder (top level, name in any case), if it looks like the real file."""
+    try:
+        candidates = sorted(entry for entry in folder.iterdir() if entry.name.casefold() == MODEL)
+    except OSError:
+        return None
+    return next((path for path in candidates if path.is_file() and looks_like_model(path)), None)
 
 
 def blockers(nvidia: bool, bits: int | None, has_reshade: bool, reshade_proxy: str | None) -> list[str]:
