@@ -102,7 +102,8 @@ class LaunchGroup(Adw.PreferencesGroup):
         self.options_row.set_subtitle(view.subtitle)
         self.options_row.set_subtitle_selectable(view.badge == "Manual")
         self.badge.show_view(view)
-        set_action_button(self.action, view, self.page.emphasize_installs)
+        # Nothing to load in a game where RHI blocks every mod: don't push the button.
+        set_action_button(self.action, view, self.page.emphasize_installs and not self.page.install_blocked)
         self.action.set_sensitive(view.action_enabled and not page.busy and not page.safe_active)
         self.undo_button.set_visible(view.removable)
         self.undo_button.set_sensitive(not page.safe_active)

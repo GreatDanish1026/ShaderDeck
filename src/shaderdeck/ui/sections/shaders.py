@@ -86,7 +86,7 @@ class ShaderPacksRow(Adw.ExpanderRow):
                 self._check_updates()
         self.set_sensitive(has_reshade)
         if not has_reshade:
-            self.set_subtitle("Install ReShade first. Effects go in per-pack folders beside it.")
+            self.set_subtitle(self.page.reshade_hint() + "Effects go in per-pack folders beside it.")
             self.set_expanded(False)
         elif installed:
             names = [PACKS_BY_ID[key].name for key in installed if key in PACKS_BY_ID]

@@ -155,7 +155,7 @@ class AddonsRow(Adw.ExpanderRow):
                 self._check_updates()
         self.set_sensitive(has_reshade)
         if not has_reshade:
-            self.set_subtitle("Install ReShade first. Add-ons extend it with HDR output, screenshots and tools.")
+            self.set_subtitle(self.page.reshade_hint() + "Add-ons extend it with HDR output, screenshots and tools.")
             self.set_expanded(False)
         elif installed:
             names = [addon.name for key in installed if (addon := self.addon(key))]

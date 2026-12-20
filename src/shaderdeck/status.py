@@ -312,7 +312,7 @@ _RULE_COMPONENTS = ("reshade", "renodx", "luma")
 
 def clean_rule_text(text: str) -> str:
     """RHI prefixes some texts with warning emoji; the UI shows its own icons."""
-    return text.lstrip("\u26a0\ufe0f\u200b \t").strip()
+    return text.lstrip("\u26a0\ufe0f\u200b \t").strip().replace("Github", "GitHub")
 
 
 def install_blocked_reason(rules) -> str | None:
@@ -394,8 +394,7 @@ def limiter_choice_action(install: GameInstall | None, limiter_id: str, game_rea
 
 
 # -- Neural rendering ---------------------------------------------------------------------------
-NEURAL_INTRO = ("Experimental. DLSS 5 neural rendering on top of the game's DLSS, in DirectX 12 games on RTX 40 "
-                "and 50 series cards. Single-player games only.")
+NEURAL_INTRO = "Experimental DLSS 5 on top of the game's own DLSS. DirectX 12 games, RTX 40 and 50 series cards."
 
 
 def neural_view(
@@ -407,7 +406,8 @@ def neural_view(
     from .neural import RELEASE_URL, model_text
 
     if install and install.neural_name:
-        subtitle = f"{install.neural_name} · {model_text(install.neural_model)}"
+        model = {"tested": "tested model", "other": "untested model build", "game": "game's own model"}
+        subtitle = f"{install.neural_name} · {model.get(install.neural_model or '', 'model')}"
         if _needs_repair(health, "neural"):
             return ComponentView("Repair needed", ERROR, subtitle, "Repair", game.is_ready, removable=True)
         if artifact_update_available(install, "neural", RELEASE_URL, latest_release):

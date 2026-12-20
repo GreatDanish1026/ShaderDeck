@@ -441,6 +441,10 @@ class GamePage(Gtk.Box):
     def install_blocked(self) -> bool:
         return bool(install_blocked_reason(self.rules))
 
+    def reshade_hint(self) -> str:
+        """The start of a greyed-out section's subtitle while ReShade isn't installed."""
+        return "Not available in this game. " if self.install_blocked else "Install ReShade first. "
+
     def gate(self, view: ComponentView, offers_install: bool = False) -> ComponentView:
         """Every section's header goes through this: RHI may block installs in this game."""
         return blocked_view(view, offers_install) if self.install_blocked else view

@@ -37,6 +37,51 @@ class FetchError(OSError):
     """A request failed and no cached copy was available."""
 
 
+# -- Transport policy -----------------------------------------------------------------------------
+# Every urllib request in the app goes through this opener (installed below): mods are code that
+# runs in games, so they only come over HTTPS, and credentials never follow a redirect to another host.
+SECRET_HEADERS = ("authorization", "apikey")
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+class InsecureURL(urllib.error.URLError):
+    """A URL that isn't HTTPS (plain HTTP, file://, ftp://…)."""
+
+
+def allowed_url(url: str) -> bool:
+    """HTTPS, or plain HTTP to this computer (tests)."""
+    parts = urlparse(url)
+    return parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in LOOPBACK)
+
+
+class _HttpsOnly(urllib.request.BaseHandler):
+    handler_order = 100  # before the default handlers
+
+    def default_open(self, request: urllib.request.Request):
+        if not allowed_url(request.full_url):
+            raise InsecureURL(f"Refusing a download that isn't HTTPS: {request.full_url[:120]}")
+        return None  # let the normal handlers open it
+
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """urllib copies every header onto a redirect, credentials included, whatever the new host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urlparse(newurl).hostname != urlparse(req.full_url).hostname:
+            for name in list(new.headers):
+                if name.casefold() in SECRET_HEADERS:
+                    del new.headers[name]
+        return new
+
+
+def _opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_HttpsOnly, _Redirects)
+
+
+urllib.request.install_opener(_opener())
+
+
 def configure(cache_dir: Path | None, token: str | None = None) -> None:
     """Set where responses are cached and the optional GitHub token."""
     global _cache_dir, _index

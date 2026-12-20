@@ -7,7 +7,7 @@ from gi.repository import Adw, Gtk
 
 from ... import neural
 from ...installer import pe_architecture
-from ...status import neural_view
+from ...status import NEURAL_INTRO, neural_view
 from ...updates import installed_proxy
 from ...upscalers import NVIDIA_VENDOR
 from ..widgets import Badge, button, open_file, open_uri, run_in_background, set_action_button
@@ -132,10 +132,22 @@ class NeuralRow(Adw.ExpanderRow):
             self.model = self.model_kind = None
         install = page.install
         installed = bool(install and install.neural_name)
-        self.set_visible(installed or (NVIDIA_VENDOR in page.state.gpu_vendors and bool(game.executable)))
+        blockers = [] if installed else self.blockers()
+        # Never possible here (no NVIDIA card, a 32-bit game): don't show the row at all.
+        never = any("NVIDIA" in reason or "64-bit" in reason for reason in blockers)
+        self.set_visible(installed or (bool(game.executable) and not never))
         if not self.get_visible():
             return
-        blockers = [] if installed else self.blockers()
+        needs_reshade = bool(blockers) and blockers[0].startswith("Install ReShade")
+        self.set_sensitive(not needs_reshade)
+        if needs_reshade:
+            # Like Shader packs and ReShade add-ons: greyed out until ReShade is in.
+            self.set_expanded(False)
+            self.set_subtitle(self.page.reshade_hint() + NEURAL_INTRO)
+            self.badge.set_visible(False)
+            self.action.set_visible(False)
+            return
+        self.badge.set_visible(True)
         ready = bool(self.model or self.game_model())
         latest = page.state.artifact_versions.get(neural.RELEASE_URL)
         view = page.gate(neural_view(game, install, page.health, blockers, ready, latest,

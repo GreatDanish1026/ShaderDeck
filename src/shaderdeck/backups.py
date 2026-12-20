@@ -277,7 +277,7 @@ class BackupService:
         names = set(archive.namelist())
         targets: set[tuple[object, object]] = set()
         payloads: set[str] = set()
-        allowed_components = {"reshade", "renodx", "luma", "limiter", "reframework", "asi", "optiscaler"}
+        allowed_components = {"reshade", "renodx", "luma", "limiter", "reframework", "asi", "optiscaler", "neural"}
         for item in files:
             if not isinstance(item, dict):
                 raise BackupError("Backup manifest has an invalid file record")

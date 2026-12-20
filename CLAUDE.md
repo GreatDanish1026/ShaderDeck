@@ -82,7 +82,9 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - `upscalers.py` (2026-12-20): GE-Proton upscaler upgrades as launch-option env vars, the Linux answer to RHI's DLSS
   DLL swapping and to OptiScaler's FSR4-on-Linux setup (its wiki: `PROTON_FSR4_UPGRADE=1`, Mesa 25.2+):
   `PROTON_FSR4_UPGRADE` (AMD, vendor 0x1002) and `PROTON_DLSS_UPGRADE` (NVIDIA), from GE-Proton's README; Valve's
-  Proton doesn't document them. Switches in the Launch group for the GPUs found (`gpu_vendors`, `state.gpu_vendors`).
+  Proton doesn't document them. Switches in the Launch group for the GPUs found (`gpu_vendors`, `state.gpu_vendors`). An AMD card with under 3 GB
+  VRAM (`mem_info_vram_total`) beside another vendor's card is the CPU's iGPU and is left out (the owner's Ryzen
+  iGPU used to offer FSR 4 and OptiScaler's AMD options).
   Every launcher's `apply(..., env=)` takes extra variables (`base.wanted_env` merges HDR's); records keep `env`, and
   `launch_view` asks for an update when the switches differ from the record.
 - ReShade as an `.asi` plugin (2026-12-20): Graphics API choice "Any, through the ASI Loader" = proxy
@@ -205,6 +207,21 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   but the old Flatpak's data was identical to `~/.local/share/shaderdeck`, which `config.py` copies.
 - `host.py`: host processes/commands, via `flatpak-spawn --host` inside the sandbox.
 - `config.py`: XDG dirs; inside Flatpak, copies `~/.local/share/shaderdeck` once (marker `.migrated`).
+
+## Security rules (audit 2026-12-20)
+
+- `net.py` installs a global urllib opener at import: only HTTPS is opened (plain HTTP only to loopback, for
+  tests), and `Authorization`/`apikey` are dropped when a redirect changes host (urllib copies every header
+  by default). Any new download code gets this automatically: don't build a separate opener.
+- `widgets.open_uri` opens only http(s): links often come from downloaded data (mod pages, RHI notes,
+  Addons.ini), which must not be able to fire `steam://`, `file://` or other handlers.
+- File names from downloaded lists are sanitised; a direct (non-zip) add-on download must be named
+  `.addon/.addon32/.addon64`. Archive members with `..`/absolute paths are skipped or refused; backup restore
+  resolves symlinks and checks the target stays in the game/prefix root.
+- New components must be added to `backups._manifest`'s `allowed_components`, or their backups won't restore.
+- Known and accepted: the Flatpak's `--talk-name=org.freedesktop.Flatpak` (host commands for Steam shutdown,
+  bottles-cli, process checks) plus `--filesystem=home` means the sandbox doesn't confine the app; Flathub
+  review will ask about it. Downloads have no signatures beyond TLS (none of the upstreams publish any).
 
 ## Facts learned the hard way
 

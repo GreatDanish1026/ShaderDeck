@@ -45,18 +45,36 @@ UPGRADES = (
 BY_VARIABLE = {upgrade.variable: upgrade for upgrade in UPGRADES}
 
 
+# An AMD card with less video memory than this is a CPU's integrated graphics (its carve-out of system
+# memory); no RDNA 3 or 4 graphics card has so little.
+INTEGRATED_VRAM = 3 * 1024 ** 3
+
+
 def gpu_vendors(drm: Path = Path("/sys/class/drm")) -> frozenset[str]:
-    """PCI vendor ids of every DRM card ("0x1002" AMD, "0x10de" NVIDIA, "0x8086" Intel)."""
-    vendors: set[str] = set()
+    """PCI vendor ids of the DRM cards games run on ("0x1002" AMD, "0x10de" NVIDIA, "0x8086" Intel).
+
+    A CPU's AMD graphics beside another vendor's graphics card is left out: games run on the card, and
+    the integrated chip can't use FSR 4 (a Ryzen 7000 desktop with an NVIDIA card would offer it)."""
+    found: list[tuple[str, bool]] = []
     try:
         cards = [path for path in drm.iterdir() if re.fullmatch(r"card\d+", path.name)]
     except OSError:
         return frozenset()
     for card in cards:
         try:
-            vendors.add((card / "device" / "vendor").read_text().strip().casefold())
+            vendor = (card / "device" / "vendor").read_text().strip().casefold()
         except OSError:
             continue
+        integrated = False
+        if vendor == AMD_VENDOR:
+            try:
+                integrated = int((card / "device" / "mem_info_vram_total").read_text().strip()) < INTEGRATED_VRAM
+            except (OSError, ValueError):
+                integrated = False
+        found.append((vendor, integrated))
+    vendors = {vendor for vendor, _integrated in found}
+    if any(vendor != AMD_VENDOR for vendor in vendors):
+        vendors = {vendor for vendor, integrated in found if not integrated}
     return frozenset(vendors)
 
 

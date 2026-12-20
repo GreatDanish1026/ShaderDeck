@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import configparser
 import re
+import urllib.parse
 import zipfile
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -281,7 +282,9 @@ class AddonService:
         if source is None:
             release = release or remote_artifact_version(url)
             with tempfile.TemporaryDirectory(prefix="shaderdeck-addon-") as temporary:
-                name = url.rsplit("/", 1)[-1] or "addon"
+                # The URL comes from a downloaded list: keep only a plain file name from it.
+                name = re.sub(r"[^\w.+-]", "_", urllib.parse.unquote(urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]))
+                name = name.strip(".") or f"{addon.id}.addon"
                 downloaded = installer._download(url, Path(temporary) / name, addon.name)
                 return self.install(game, addon, allow_backup, release, downloaded)
         base = installer.limiter_target_dir(game, install)
@@ -302,7 +305,8 @@ class AddonService:
                         with archive.open(item) as reader, copy.open("wb") as writer:
                             shutil.copyfileobj(reader, writer)
                         staged.append((copy, target))
-            elif is_pe_file(source):
+            elif is_pe_file(source) and source.name.casefold().endswith((".addon", ".addon32", ".addon64")):
+                # Only an add-on file name: a list entry must not drop a dxgi.dll or the like beside the game.
                 staged.append((source, base / source.name))
             else:
                 raise InstallError(f"The downloaded {addon.name} is not a ReShade add-on")

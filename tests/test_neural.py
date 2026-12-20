@@ -94,6 +94,29 @@ class NeuralTests(unittest.TestCase):
             self.installer.install_neural(game, _model(self.root / "dl" / neural.MODEL), sources=self.sources)
 
 
+class GpuVendorTests(unittest.TestCase):
+    def _cards(self, root: Path, cards):
+        for index, (vendor, vram) in enumerate(cards):
+            device = root / f"card{index}" / "device"
+            device.mkdir(parents=True)
+            (device / "vendor").write_text(vendor + "\n")
+            if vram is not None:
+                (device / "mem_info_vram_total").write_text(f"{vram}\n")
+
+    def test_integrated_amd_beside_nvidia_is_left_out(self):
+        from shaderdeck.upscalers import gpu_vendors
+
+        with tempfile.TemporaryDirectory() as folder:
+            self._cards(Path(folder), [("0x1002", 512 * 1024 ** 2), ("0x10de", None)])
+            self.assertEqual(gpu_vendors(Path(folder)), frozenset({"0x10de"}))
+        with tempfile.TemporaryDirectory() as folder:
+            self._cards(Path(folder), [("0x1002", 16 * 1024 ** 3), ("0x10de", None)])
+            self.assertEqual(gpu_vendors(Path(folder)), frozenset({"0x1002", "0x10de"}))
+        with tempfile.TemporaryDirectory() as folder:  # an APU alone keeps its switch
+            self._cards(Path(folder), [("0x1002", 512 * 1024 ** 2)])
+            self.assertEqual(gpu_vendors(Path(folder)), frozenset({"0x1002"}))
+
+
 class NeuralTextTests(unittest.TestCase):
     def test_blockers(self):
         self.assertEqual(neural.blockers(True, 64, True, "dxgi.dll"), [])
