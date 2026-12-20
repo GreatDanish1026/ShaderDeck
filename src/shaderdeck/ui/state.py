@@ -25,8 +25,11 @@ class PendingUpdate:
     def label(self) -> str:
         if self.component.startswith("shaders:"):
             return "Shader pack"
+        if self.component.startswith("addon:"):
+            return "ReShade add-on"
         return {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma",
-                "limiter": "Frame limiter", "reframework": "REFramework", "asi": "ASI Loader", "optiscaler": "OptiScaler"}.get(self.component, self.component)
+                "limiter": "Frame limiter", "reframework": "REFramework", "asi": "ASI Loader", "optiscaler": "OptiScaler",
+                "neural": "Neural rendering"}.get(self.component, self.component)
 
 
 @dataclass

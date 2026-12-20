@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=ShaderDeck
 Comment=Install ReShade, RenoDX, Luma and shader packs into Windows games
-Exec=shaderdeck
+Exec=shaderdeck %U
 Icon=io.github.GreatDanish1026.ShaderDeck
 Terminal=false
 Type=Application

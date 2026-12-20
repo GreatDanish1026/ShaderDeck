@@ -36,6 +36,9 @@ def summary_for(game: Game, install: GameInstall | None) -> str:
         if install.shader_packs:
             count = len(install.shader_packs)
             parts.append(f"{count} pack{'s' if count != 1 else ''}")
+        if install.addons:
+            count = len(install.addons)
+            parts.append(f"{count} add-on{'s' if count != 1 else ''}")
         return " · ".join(parts) or "Managed files"
     if game.is_ready:
         return game.store

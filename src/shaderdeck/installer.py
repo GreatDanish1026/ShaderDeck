@@ -7,6 +7,7 @@ import re
 import shutil
 import struct
 import tempfile
+import threading
 import time
 import urllib.request
 import urllib.parse
@@ -18,7 +19,7 @@ from . import net
 
 from .ini_templates import parse_ini_template
 from .limiters import Limiter, is_pe_file
-from . import asi_loader, hdr, optiscaler, progress, reframework
+from . import asi_loader, hdr, neural, optiscaler, progress, reframework
 from .rules import EMPTY as EMPTY_RULES, UE_RENODX_DEFAULTS, GameRules, RulesService, unreal_major
 from .vulkan import (
     LAYER_KEYS, VULKAN_PROXY, LayerRegistration, VulkanLoaderService, add_layer,
@@ -165,32 +166,70 @@ def pe_architecture(path: Path) -> int:
 
 
 class InstallStore:
+    """installs.json. Installs, update checks and the UI save from different threads: every read-modify-write
+    holds one lock, and each write goes to its own temporary file, so a save can't lose another game's record
+    or move a half-written file into place."""
+
     def __init__(self, path: Path):
         self.path = path
+        # Called as observer(game_id, before, after) after every change (history.History.observe).
+        self.observer = None
+        self._lock = threading.RLock()
 
     def all(self) -> dict[str, GameInstall]:
-        try:
-            raw = json.loads(self.path.read_text())
-            return {key: GameInstall.from_dict(value) for key, value in raw.items()}
-        except (OSError, ValueError, TypeError):
-            return {}
+        with self._lock:
+            try:
+                raw = json.loads(self.path.read_text())
+                return {key: GameInstall.from_dict(value) for key, value in raw.items()}
+            except (OSError, ValueError, TypeError):
+                return {}
 
     def get(self, game_id: str) -> GameInstall | None:
         return self.all().get(game_id)
 
     def save(self, install: GameInstall) -> None:
-        values = self.all()
-        values[install.game_id] = install
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps({key: value.to_dict() for key, value in values.items()}, indent=2))
-        temporary.replace(self.path)
+        with self._lock:
+            values = self.all()
+            before = values.get(install.game_id)
+            values[install.game_id] = install
+            self._write(values)
+        self._notify(install.game_id, before, install)
+
+    def update(self, game_id: str, change) -> GameInstall | None:
+        """Re-read one record, apply change(install) and save it, all under the lock: for writers that hold a
+        copy read earlier (the update check), so they never write back files an install added meanwhile."""
+        with self._lock:
+            install = self.get(game_id)
+            if install is None:
+                return None
+            change(install)
+            self.save(install)
+            return install
 
     def remove(self, game_id: str) -> None:
-        values = self.all()
-        values.pop(game_id, None)
+        with self._lock:
+            values = self.all()
+            before = values.pop(game_id, None)
+            self._write(values)
+        self._notify(game_id, before, None)
+
+    def _write(self, values: dict[str, GameInstall]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({key: value.to_dict() for key, value in values.items()}, indent=2))
+        descriptor, name = tempfile.mkstemp(prefix=f".{self.path.name}.", suffix=".tmp", dir=self.path.parent)
+        try:
+            with os.fdopen(descriptor, "w") as handle:
+                json.dump({key: value.to_dict() for key, value in values.items()}, handle, indent=2)
+            os.replace(name, self.path)
+        except BaseException:
+            Path(name).unlink(missing_ok=True)
+            raise
+
+    def _notify(self, game_id: str, before: GameInstall | None, after: GameInstall | None) -> None:
+        if self.observer:
+            try:
+                self.observer(game_id, before, after)
+            except Exception:  # noqa: BLE001 - history must never break an install
+                pass
 
 
 class Installer:
@@ -1137,6 +1176,64 @@ class Installer:
             raise InstallError("Select a Windows game executable first")
         return game.executable.parent
 
+    def install_neural(
+        self, game: Game, model: Path | None = None, allow_backup: bool = False,
+        release: str | None = None, sources: dict[str, Path] | None = None, version: str | None = None,
+    ) -> GameInstall:
+        """addon-dlssnr-linux beside ReShade, plus the model: `model` (a file the user chose), the copy
+        ShaderDeck placed before, or the game's own. Updating passes no model and keeps the current one."""
+        if not game.executable:
+            raise InstallError("Select a Windows game executable first")
+        install = self.store.get(game.id)
+        if not install or not install.reshade_version:
+            raise InstallError("Install ReShade with full add-on support first")
+        if pe_architecture(game.executable) != 64:
+            raise InstallError("Neural rendering works only in 64-bit games")
+        directory = self.limiter_target_dir(game, install)
+        model_path = directory / neural.MODEL
+        owned_model = self._owner(install, model_path) == "neural"
+        if model is None and not model_path.is_file():
+            raise InstallError(f"Choose NVIDIA's {neural.MODEL} " + ("again: the copy in the game folder is gone"
+                                                                   if owned_model else "first"))
+        if model is not None and not neural.looks_like_model(model):
+            raise InstallError(f"{model.name} isn't NVIDIA's neural rendering model ({neural.MODEL})")
+        if sources is None:
+            if version is None:
+                try:
+                    version = net.github_latest_tag(neural.REPO)
+                except OSError:
+                    version = None
+            with tempfile.TemporaryDirectory(prefix="shaderdeck-neural-") as temporary:
+                fetched = {name: self._download(neural.url(name), Path(temporary) / name, name)
+                           for name in neural.FILES}
+                return self.install_neural(game, model, allow_backup, release, fetched, version)
+        for name, source in sources.items():
+            if not is_pe_file(source):
+                raise InstallError(f"The downloaded {name} is not a valid DLL")
+        targets = [directory / name for name in neural.FILES]
+        if model is not None:
+            targets.append(model_path)
+        for target in targets:
+            self._claim_dll(install, target, "neural")
+        if model is not None and model_path.is_file() and not owned_model:
+            # A DLSS 5 game's own model: never replaced.
+            raise InstallError(f"This game already has its own {neural.MODEL}. ShaderDeck uses it as it is: "
+                               "install without choosing a file.")
+        self._preflight_all(targets, install, allow_backup)
+        for name in neural.FILES:
+            self._record_copy(sources[name], directory / name, "neural", install, allow_backup)
+        if model is not None:
+            progress.report("Copying the neural rendering model…")
+            self._record_copy(model, model_path, "neural", install, allow_backup)
+            install.neural_model = neural.model_kind(model_path)
+        elif not owned_model:
+            install.neural_model = neural.MODEL_GAME
+        install.neural_name = f"DLSSNR Linux {version}" if version else "DLSSNR Linux"
+        install.neural_url = neural.RELEASE_URL
+        install.neural_release = release  # None: the next update check records a baseline
+        self.store.save(install)
+        return install
+
     def install_limiter(
         self, game: Game, limiter: Limiter, allow_backup: bool = False,
         release: str | None = None, source: Path | None = None, version: str | None = None,
@@ -1178,7 +1275,9 @@ class Installer:
                       and (only is None or item.component in only)), None)
         if owner:
             names = asi_loader.COMPONENT_NAMES
-            raise InstallError(f"{destination.name} is already used by {names.get(owner, owner)} in this game")
+            label = ("another ReShade add-on" if owner.startswith("addon:")
+                     else "a shader pack" if owner.startswith("shaders:") else names.get(owner, owner))
+            raise InstallError(f"{destination.name} is already used by {label} in this game")
 
     @staticmethod
     def dll_owners(install: GameInstall | None, directory: Path) -> dict[str, str]:
@@ -1540,6 +1639,8 @@ class Installer:
             install.asi_dll = install.asi_name = install.asi_url = install.asi_release = None
         if component in (None, "reframework") and "reframework" not in keep:
             install.reframework_name = install.reframework_url = install.reframework_release = None
+        if component in (None, "neural"):
+            install.neural_name = install.neural_url = install.neural_release = install.neural_model = None
         if component in (None, "limiter"):
             install.limiter_id = install.limiter_name = None
             install.limiter_url = install.limiter_release = None
@@ -1551,8 +1652,11 @@ class Installer:
             install.peak_nits = None
         if component is None:
             install.shader_packs = {}
+            install.addons = {}
         elif component.startswith("shaders:"):
             install.shader_packs.pop(component.removeprefix("shaders:"), None)
+        elif component.startswith("addon:"):
+            install.addons.pop(component.removeprefix("addon:"), None)
         if install.files:
             self.store.save(install)
         else:
@@ -1560,7 +1664,7 @@ class Installer:
 
     def remove_component(self, game_id: str, component: str) -> None:
         """Remove one component, cascading ReShade removal through its add-ons."""
-        if component not in {"reshade", "renodx", "luma", "limiter", "reframework", "asi", "optiscaler"} and not re.fullmatch(r"shaders:[a-z0-9-]+", component):
+        if component not in {"reshade", "renodx", "luma", "limiter", "reframework", "asi", "optiscaler", "neural"} and not re.fullmatch(r"(shaders|addon):[a-z0-9-]+", component):
             raise InstallError("Unknown managed component")
         if component == "asi":
             install = self.store.get(game_id)

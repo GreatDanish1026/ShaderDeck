@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 import traceback
+import urllib.parse
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -183,7 +184,11 @@ def open_folder(path: Path) -> None:
 
 
 def open_uri(uri: str) -> None:
-    Gio.AppInfo.launch_default_for_uri(uri, None)
+    """Open a web page. Many links come from downloaded data (mod pages, RHI notes, add-on lists), so
+    only http(s) is opened: never file://, steam:// or another handler a poisoned list could aim at."""
+    if urllib.parse.urlsplit(uri.strip()).scheme.casefold() not in ("http", "https"):
+        return
+    Gio.AppInfo.launch_default_for_uri(uri.strip(), None)
 
 
 class NotesRow(Adw.ActionRow):

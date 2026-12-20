@@ -16,10 +16,12 @@ from ..drop_imports import (
 )
 from ..installer import InstallError, is_newer_version, pe_architecture, remote_artifact_version
 from ..limiters import limiter_for
-from .. import hdr, optiscaler, progress, reframework
+from .. import app_updates, hdr, history, neural, nexus, optiscaler, progress, reframework
+from ..downloads import downloads_dir
 from ..manifest import GameManifest
 from ..models import Game, LumaMod, RenoDxMod
 from ..reshade_channels import NightlyBuild
+from ..host import running_names
 from ..safe_launch import SafeLaunchError, can_launch, game_process_running, launch_command, launch_uri
 from ..services import Services
 from ..shaders import PACKS_BY_ID
@@ -31,7 +33,7 @@ from .game_page import (
 from .library import Library
 from .mod_browser import ModBrowser
 from .state import CACHE_SECONDS, AppState, PendingUpdate
-from .widgets import button, confirm, message, open_file, run_in_background
+from .widgets import button, confirm, message, open_file, open_uri, run_in_background
 
 
 class ShaderDeckWindow(Adw.ApplicationWindow):
@@ -53,6 +55,61 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         run_in_background(self.services.manifests.fetch, self._manifest_loaded)
         run_in_background(self.services.rules.fetch, self._rules_loaded)
         self._resume_safe_session()
+        self.check_app_update()
+
+    # -- ShaderDeck's own updates -----------------------------------------------------
+    def check_app_update(self, force: bool = False, then=None) -> None:
+        """Once a day at startup (and from Preferences): a banner when a newer ShaderDeck is out.
+
+        then(result): the release, None when up to date, or the exception when GitHub couldn't be reached."""
+        settings = self.services.settings
+        if not force and not settings.check_app_updates:
+            return
+
+        def work() -> object:
+            # install_kind runs a host command: here in the background, never on the main thread.
+            if app_updates.install_kind() == app_updates.FLATHUB:
+                return None
+            return self.services.app_updates.check(force=force)
+
+        def done(value: object) -> None:
+            release: app_updates.AppRelease | None = value  # type: ignore[assignment]
+            self.app_release = release
+            # A skipped version stays hidden, Check Now included (its toast still mentions it).
+            skipped = release is not None and release.version == settings.skipped_app_version
+            self.app_banner.set_title(f"ShaderDeck {release.version} is available" if release else "")
+            self.app_banner.set_revealed(bool(release) and not skipped)
+            if then:
+                then(release)
+
+        run_in_background(work, done, lambda error: then(error) if then else None)
+
+    def show_app_update(self) -> None:
+        release = self.app_release
+        if not release:
+            return
+        # Known by now (the check that found the release asked in the background), so this doesn't block.
+        body = (release.notes + "\n\n" if release.notes else "") + app_updates.how_to_update(app_updates.install_kind())
+        dialog = Adw.AlertDialog(heading=f"ShaderDeck {release.version}",
+                                 body=f"You have version {__version__}.\n\n{body}")
+        dialog.add_response("skip", "Skip This Version")
+        dialog.add_response("later", "Later")
+        dialog.add_response("open", "Open Release Page")
+        dialog.set_response_appearance("open", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("open")
+        dialog.set_close_response("later")
+
+        def respond(alert: Adw.AlertDialog, result: Gio.AsyncResult) -> None:
+            response = alert.choose_finish(result)
+            if response == "open":
+                open_uri(release.page)
+            elif response == "skip":
+                self.services.settings.skipped_app_version = release.version
+                self.app_banner.set_revealed(False)
+            elif response == "later":
+                self.app_banner.set_revealed(False)  # back at the next start
+
+        dialog.choose(self, None, respond)
 
     # -- Layout -------------------------------------------------------------------
     def _build(self) -> None:
@@ -100,6 +157,10 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.safe_banner = Adw.Banner(use_markup=False, button_label="Restore Mods")
         self.safe_banner.connect("button-clicked", lambda *_: self.restore_safe_mode())
         content.add_top_bar(self.safe_banner)
+        self.app_banner = Adw.Banner(use_markup=False, button_label="Details")
+        self.app_banner.connect("button-clicked", lambda *_: self.show_app_update())
+        content.add_top_bar(self.app_banner)
+        self.app_release: app_updates.AppRelease | None = None
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         empty = Adw.StatusPage(
@@ -166,11 +227,56 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             "RHI by RankFTW https://github.com/RankFTW/RHI",
             "RenoDX databases by Scrungus https://github.com/RankFTW/rhi-repo",
         ])
+        about.add_credit_section("Neural rendering", [
+            "DLSSNR Linux by NapXDD https://github.com/NapXDD/addon-dlssnr-linux",
+        ])
         about.add_acknowledgement_section("Thanks to", ["RHI's testers", "The RenoDX and Luma communities"])
         about.add_legal_section(
             "RHI game manifest", "RankFTW and RHI contributors", Gtk.License.GPL_3_0, None,
         )
         about.present(self)
+
+    # -- Nexus Mods links ---------------------------------------------------------
+    def handle_nxm(self, uri: str) -> None:
+        """A "Mod Manager Download" link: save the file to Downloads.
+
+        The RenoDX row watching for this mod then offers to install it; otherwise it just stays there."""
+        link = nexus.parse_nxm(uri)
+        if not link:
+            self.error("This Nexus Mods link isn't one ShaderDeck understands.")
+            return
+        service = self.services.nexus
+        if not service.client():
+            confirm(self, "Add your Nexus Mods API key",
+                    "ShaderDeck needs your personal API key to download from Nexus Mods. Add it in "
+                    "Preferences, then click Mod Manager Download again.",
+                    "Open Preferences", self.show_preferences)
+            return
+        if link.expired:
+            self.error("This download link has expired. Click Mod Manager Download on Nexus Mods again.")
+            return
+        self.set_busy(True, "Downloading from Nexus Mods…")
+        reporter = self.progress_reporter()
+        folder = downloads_dir()
+
+        def work() -> object:
+            with progress.reporting(reporter):
+                return service.download_nxm(link, folder)
+
+        def done(value: object) -> None:
+            self.set_busy(False)
+            path: Path = value  # type: ignore[assignment]
+            row = self.page.renodx_row
+            if row.watching_for(link.domain, link.mod_id):
+                row.found_download(path)
+            else:
+                self.toast(f"Saved {path.name} to {folder.name}")
+
+        def failed(error: BaseException) -> None:
+            self.set_busy(False)
+            self.error(str(error))
+
+        run_in_background(work, done, failed)
 
     # -- Feedback ------------------------------------------------------------------
     def toast(self, text: str) -> None:
@@ -399,9 +505,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             stored_release = getattr(install, f"{component}_release") if install else None
             # Older records did not keep their source identity; adopt a baseline.
             if install and name and release and (stored_url is None or (stored_url == url and stored_release is None)):
-                setattr(install, f"{component}_url", url)
-                setattr(install, f"{component}_release", release)
-                self.services.store.save(install)
+                self.services.store.update(game_id, lambda current: (
+                    setattr(current, f"{component}_url", url), setattr(current, f"{component}_release", release)))
             self.state.changed("versions")
 
         def failed(_error: BaseException) -> None:
@@ -487,13 +592,15 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                     components.append(("asi", install.asi_url, None))
                 if install.optiscaler_dll and install.optiscaler_url:
                     components.append(("optiscaler", install.optiscaler_url, None))
+                if install.neural_name:
+                    components.append(("neural", neural.RELEASE_URL, None))
                 if install.limiter_id and game.executable:
                     try:
                         limiter = limiter_for(install.limiter_id, nvidia)
                         components.append(("limiter", limiter.url(pe_architecture(game.executable)), None))
                     except (OSError, InstallError, ValueError):
                         notes.append(f"{game.name}: could not check the frame limiter")
-                baseline = False
+                baseline: dict[str, str] = {}
                 for component, url, mod in components:
                     if not url:
                         continue
@@ -512,17 +619,28 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                     if state == "baseline":
                         setattr(install, f"{component}_url", url)
                         setattr(install, f"{component}_release", release)
-                        baseline = True
+                        baseline[f"{component}_url"] = url
+                        baseline[f"{component}_release"] = release
                     elif state == "update":
                         updates.append(PendingUpdate(game, component, release, mod))
                 if baseline:
-                    services.store.save(install)
+                    # `install` was read before the checks (seconds ago): set only these fields on the current
+                    # record, or an install that finished meanwhile would lose its files from the record.
+                    services.store.update(game.id, lambda current, fields=baseline: [
+                        setattr(current, key, value) for key, value in fields.items()])
                 if install.shader_packs:
                     try:
                         for pack_id, commit in services.shaders.updates(install).items():
                             updates.append(PendingUpdate(game, f"shaders:{pack_id}", commit))
                     except Exception:  # noqa: BLE001
                         notes.append(f"{game.name}: could not check shader packs")
+                if install.addons:
+                    try:
+                        services.addons.catalog()
+                        for addon_id, release in services.addons.updates(install).items():
+                            updates.append(PendingUpdate(game, f"addon:{addon_id}", release))
+                    except Exception:  # noqa: BLE001
+                        notes.append(f"{game.name}: could not check ReShade add-ons")
             return updates, notes, manifest, raw_mods, mods, luma_mods, latest_reshade, latest_nightly
 
         def done(value: object) -> None:
@@ -543,6 +661,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                 else:
                     extra = f" ({len(notes)} could not be checked)" if notes else ""
                     self.toast(f"Everything is up to date{extra}")
+            elif updates and self.services.settings.auto_update and not self.services.safe_mode.active():
+                self._update_automatically(list(updates))
 
         def failed(error: BaseException) -> None:
             self.state.update_check_running = False
@@ -550,6 +670,11 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                 self.error(str(error))
 
         run_in_background(work, done, failed)
+
+    def _update_name(self, update: PendingUpdate) -> str:
+        if update.component.startswith(("shaders:", "addon:")):
+            return self.services._component_name(update.component)
+        return update.label
 
     def _refresh_update_banner(self) -> None:
         updates = self.state.pending_updates
@@ -564,24 +689,57 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         if not updates:
             self.check_updates(interactive=True)
             return
-        lines = [f"• {update.game.name}: {update.label}" for update in updates[:10]]
-        if len(updates) > 10:
-            lines.append(f"• and {len(updates) - 10} more")
-        confirm(self, f"Install {len(updates)} update{'s' if len(updates) != 1 else ''}?",
-                "\n".join(lines), "Update All", lambda: self._run_updates(updates))
+        from .updates_dialog import UpdatesDialog
 
-    def _run_updates(self, updates: list[PendingUpdate]) -> None:
+        UpdatesDialog(self, updates, self._run_updates).present(self)
+
+    def _update_automatically(self, updates: list[PendingUpdate]) -> None:
+        """Settings › automatic updates: everything the startup check found, except in running games.
+
+        Which games run is one look at the process list, off the main thread (in the Flatpak it's a host
+        command, which can take seconds)."""
+        names = {update.game.executable.name for update in updates if update.game.executable}
+
+        def done(value: object) -> None:
+            running: set[str] = value  # type: ignore[assignment]
+            wanted = [update for update in updates
+                      if not (update.game.executable and update.game.executable.name in running)]
+            if wanted:
+                self._run_updates(wanted, automatic=True)
+
+        run_in_background(lambda: running_names(names, any_argument=True), done, lambda _error: None)
+
+    def _run_updates(self, updates: list[PendingUpdate], automatic: bool = False) -> None:
         self.update_banner.set_revealed(False)
         self.set_busy(True, f"Updating {len(updates)} component{'s' if len(updates) != 1 else ''}…")
         services, state = self.services, self.state
+        # One game at a time: snapshot it first, so its Files section can undo the whole update.
+        order = list(dict.fromkeys(update.game.id for update in updates))
+        updates = sorted(updates, key=lambda update: order.index(update.game.id))
+        cause = "Automatic update" if automatic else "Update All"
 
         def work() -> object:
             completed, failures = [], []
+            current_game: str | None = None
+            changed: list[PendingUpdate] = []
+            snapshotted = False
+
+            def seal() -> None:
+                if current_game is not None and snapshotted:
+                    game = next(update.game for update in updates if update.game.id == current_game)
+                    services.rollback.seal(game, [update.component for update in changed],
+                                           [self._update_name(update) for update in changed])
+
             for number, update in enumerate(updates, start=1):
+                if update.game.id != current_game:
+                    seal()
+                    current_game, changed = update.game.id, []
+                    # No snapshot (it couldn't be exported): no undo point for this game, rather than a wrong one.
+                    snapshotted = services.rollback.snapshot(update.game)
                 step = self.progress_reporter(f"{number} of {len(updates)} · " if len(updates) > 1 else "")
                 step(f"Updating {update.label} for {update.game.name}…")
                 try:
-                    with progress.reporting(step):
+                    with progress.reporting(step), history.cause(cause):
                         install = services.store.get(update.game.id)
                         if not install:
                             raise InstallError("the installation record disappeared")
@@ -598,6 +756,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                                                nightly=install.optiscaler_url == optiscaler.NIGHTLY_URL)
                         elif update.component == "asi" and install.asi_dll:
                             install_asi(services, state, update.game, install.asi_dll, False, release=update.available)
+                        elif update.component == "neural":
+                            services.installer.install_neural(update.game, release=update.available)
                         elif update.component == "reframework":
                             install_reframework(services, state, update.game, False, release=update.available)
                         elif update.component == "limiter" and install.limiter_id:
@@ -606,24 +766,34 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                         elif update.component.startswith("shaders:"):
                             pack = PACKS_BY_ID[update.component.removeprefix("shaders:")]
                             services.shaders.install(update.game, pack, commit=update.available)
+                        elif update.component.startswith("addon:") and (
+                                addon := services.addons.find(update.component.removeprefix("addon:"))):
+                            services.addons.install(update.game, addon, release=update.available)
                         else:
                             raise InstallError("the update package is unavailable")
                         completed.append(update)
+                        changed.append(update)
                 except Exception as error:  # noqa: BLE001
                     failures.append(f"{update.game.name} ({update.label}): {error}")
+            seal()
             return completed, failures
 
         def done(value: object) -> None:
             completed, failures = value  # type: ignore[misc]
             self.set_busy(False)
-            self.state.pending_updates = []
+            # Updates left out (unchecked, or a running game) stay pending.
+            self.state.pending_updates = [update for update in self.state.pending_updates
+                                          if update not in updates]
             self.state.changed("updates")
             self.page.after_change()
+            noun = f"{len(completed)} component{'s' if len(completed) != 1 else ''}"
             if failures:
                 body = "\n".join(f"• {failure}" for failure in failures[:8])
                 message(self, f"Updated {len(completed)}, {len(failures)} failed", body)
+            elif automatic:
+                self.toast(f"Updated {noun} automatically. A game's Files section can undo it.")
             else:
-                self.toast(f"Updated {len(completed)} component{'s' if len(completed) != 1 else ''}")
+                self.toast(f"Updated {noun}")
 
         run_in_background(work, done, lambda error: (self.set_busy(False), self.error(str(error))))
 
@@ -651,7 +821,11 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         if not can_launch(game) or not game.executable:
             self.error("This game has no launcher ShaderDeck can start it through.")
             return
-        if game_process_running(game.executable):
+        run_in_background(lambda: game_process_running(game.executable), lambda running: self._safe_launch_checked(
+            game, bool(running)), lambda error: self.error(str(error)))
+
+    def _safe_launch_checked(self, game: Game, running: bool) -> None:
+        if running:
             self.error("The game is already running. Close it first.")
             return
         try:

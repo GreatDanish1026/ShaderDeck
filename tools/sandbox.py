@@ -88,8 +88,27 @@ Sandbox Bottles Game / Sandbox Bottles Tool (one bottle, "Sandbox Bottle")
       Configure both, Restore one: the other stays "Configured"; Restore it too and
       home/.local/share/bottles/bottles/Sandbox Bottle/bottle.yml is back as it was.
 
+Sandbox DX11 Game, after ReShade
+  [ ] Shader packs: four groups; installing METEOR also installs iMMERSE, whose trash button
+      is then disabled ("METEOR uses these files") until METEOR is removed.
+  [ ] ReShade add-ons: installing REST, then a REST fork, shows "Switch" and replaces it.
+      Sandbox 32-bit Game: 64-bit-only add-ons show a disabled "64-bit only" button.
+
+  [ ] Neural rendering (NVIDIA computers): "Not available" until ReShade is installed as
+      dxgi.dll; Choose File… refuses a small DLL; with a model chosen, Install asks once
+      (experimental) and the launch options then ask for an update to turn on NVAPI.
+
+Updates (Sandbox DX11 Game)
+  [ ] Files › History lists what ShaderDeck installed, with "Update All" where that applies.
+  [ ] Files › Undo last update (shown after an update): Undo Update puts the previous files back
+      and the row disappears; changing anything else in the game first also hides it.
+  [ ] Update All (when updates are listed): each game has its own group with installed → new
+      versions; unticking one leaves it in the banner afterwards.
+
 Elsewhere
   [ ] Preferences (Ctrl+,): adding and removing a GitHub token.
+  [ ] Preferences › Nexus Mods: a wrong key is refused; a real one shows your account and
+      whether it is Premium. (The link switch is off here: it needs the installed app.)
   [ ] Update All with nothing to update; Browse Mods; keyboard shortcuts (Ctrl+?).
   [ ] Resize the window narrow and wide.
 
@@ -103,6 +122,14 @@ CHECKS THAT NEED A REAL GAME (run ShaderDeck normally; these change the game fol
       both overlays appear.
   [ ] FSR 4 upgrade with GE-Proton in a game with FSR 3.1: the game (or OptiScaler) shows FSR 4.
   [ ] ReShade as reshade.asi through the ASI Loader: ReShade's banner appears.
+  [ ] A ReShade add-on (AutoHDR, HDR Metadata): it shows in ReShade's Add-ons tab.
+  [ ] Nexus: a game whose RenoDX add-on is only on Nexus Mods. Premium: Install downloads and
+      installs it. Free: turn on "Open Mod Manager Download links", click Open on Nexus Mods,
+      then Mod Manager Download: ShaderDeck downloads it and asks to install. Turn the switch
+      off again and check the link opens your previous mod manager (or nothing) once more.
+  [ ] Neural rendering in a DX12 game with DLSS (ProtonDB Gold or better), with the tested
+      model: turn on DLSS in game, open ReShade › Add-ons › DLSSNR Linux; F10 toggles it.
+      ReShade.log has "nr-fwd:" lines. Try Valve's Proton and GE-Proton.
   [ ] Removing each of these restores the game folder (compare with Steam's "Verify
       integrity of game files", which should find nothing to fix).
 """

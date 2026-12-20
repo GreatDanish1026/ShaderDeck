@@ -11,7 +11,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from .installer import InstallStore, sha256
+from .installer import InstallStore, is_config_file, sha256
 from . import hdr
 from .limiters import LIMITER_IDS
 from .models import Game, GameInstall, ManagedFile
@@ -33,6 +33,7 @@ METADATA_FIELDS = (
     "optiscaler_dlss_inputs", "optiscaler_reshade", "optiscaler_optipatcher",
     "asi_dll", "asi_name", "asi_url", "asi_release",
     "limiter_id", "limiter_name", "limiter_url", "limiter_release",
+    "neural_name", "neural_url", "neural_release", "neural_model",
 )
 
 
@@ -100,6 +101,7 @@ class BackupService:
             })
         metadata = {field: getattr(install, field) for field in METADATA_FIELDS}
         metadata["shader_packs"] = dict(install.shader_packs)
+        metadata["addons"] = dict(install.addons)
         manifest = {
             "schema": SCHEMA_VERSION,
             "game_name": game.name,
@@ -133,7 +135,9 @@ class BackupService:
             manifest = self._manifest(archive)
         return self._summary(manifest)
 
-    def restore(self, game: Game, source: Path) -> BackupSummary:
+    def restore(self, game: Game, source: Path, keep_settings: bool = False) -> BackupSummary:
+        """keep_settings: leave settings files (.ini, .toml) that exist as they are now (undoing an update
+        must not throw away settings changed in game since)."""
         roots = {"game": game.install_dir.resolve()}
         if game.prefix:
             roots["prefix"] = game.prefix.resolve()
@@ -171,6 +175,13 @@ class BackupService:
             timestamp = int(time.time())
             for item, staged_file, destination in staged:
                 current = existing.get(destination)
+                if keep_settings and destination.exists() and (
+                        is_config_file(destination) or destination.suffix.casefold() == ".toml"):
+                    records.append(ManagedFile(
+                        str(destination), str(item["component"]), sha256(destination),
+                        current.backup if current else None, current.previous_component if current else None,
+                    ))
+                    continue
                 backup = Path(current.backup) if current and current.backup else None
                 previous_component = current.previous_component if current else None
                 if destination.exists() and (not current or sha256(destination) != current.sha256):
@@ -212,6 +223,8 @@ class BackupService:
                     value = False
                 setattr(install, field, value)
         install.shader_packs = dict(manifest["metadata"].get("shader_packs") or {})
+        if "addons" in manifest["metadata"]:  # older backups predate add-ons: keep the game's
+            install.addons = dict(manifest["metadata"]["addons"] or {})
         install.reshade_template = None
         install.reshade_template_backup = None
         try:
@@ -264,7 +277,7 @@ class BackupService:
         names = set(archive.namelist())
         targets: set[tuple[object, object]] = set()
         payloads: set[str] = set()
-        allowed_components = {"reshade", "renodx", "luma", "limiter", "reframework", "asi", "optiscaler"}
+        allowed_components = {"reshade", "renodx", "luma", "limiter", "reframework", "asi", "optiscaler", "neural"}
         for item in files:
             if not isinstance(item, dict):
                 raise BackupError("Backup manifest has an invalid file record")
@@ -277,7 +290,7 @@ class BackupService:
                 or item.get("root") not in {"game", "prefix"}
                 or not (
                     item.get("component") in allowed_components
-                    or bool(re.fullmatch(r"shaders:[a-z0-9-]+", str(item.get("component"))))
+                    or bool(re.fullmatch(r"(shaders|addon):[a-z0-9-]+", str(item.get("component"))))
                 )
                 or not isinstance(digest, str) or len(digest) != 64
                 or not all(character in "0123456789abcdef" for character in digest)
@@ -319,6 +332,12 @@ class BackupService:
             for key, value in packs.items()
         ):
             raise BackupError("Backup manifest has invalid shader pack metadata")
+        addons = metadata.get("addons", {})
+        if not isinstance(addons, dict) or not all(
+            isinstance(key, str) and re.fullmatch(r"[a-z0-9-]+", key) and isinstance(value, str)
+            for key, value in addons.items()
+        ):
+            raise BackupError("Backup manifest has invalid add-on metadata")
         if metadata.get("reshade_channel") not in {"stable", "nightly"}:
             raise BackupError("Backup manifest has an invalid ReShade channel")
         return manifest

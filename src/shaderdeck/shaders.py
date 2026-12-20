@@ -16,6 +16,7 @@ import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Iterable
 
 from . import net, progress
 from .installer import InstallError, Installer, sha256
@@ -39,6 +40,12 @@ class ShaderPack:
     branch: str
     description: str
     hdr: bool = False
+    category: str = "General"
+    # Packs whose headers this one includes (installed first, kept while this one is installed).
+    requires: tuple[str, ...] = ()
+    # "folders": Shaders/ and Textures/ at the top of the repository (most packs). "root": .fx/.fxh
+    # files at the top (single-effect repositories such as RCAS).
+    layout: str = "folders"
 
     @property
     def url(self) -> str:
@@ -49,37 +56,81 @@ class ShaderPack:
         return f"{COMPONENT_PREFIX}{self.id}"
 
 
+CATEGORIES = ("HDR", "General", "Lighting and depth", "Retro and stylized")
+
 SHADER_PACKS: tuple[ShaderPack, ...] = (
+    # HDR
+    ShaderPack("lilium-hdr", "Lilium HDR shaders", "EndlesslyFlowering/ReShade_HDR_shaders", "master",
+               "HDR analysis, inverse tone mapping and black floor fixes for HDR games.", hdr=True, category="HDR"),
+    ShaderPack("pumbo-autohdr", "Pumbo AutoHDR", "Filoppi/PumboAutoHDR", "master",
+               "Turns SDR games into HDR where there's no RenoDX or Luma. Needs the game to output scRGB "
+               "(Lilium's DXVK fork, Special K or a game mod).", hdr=True, category="HDR"),
+    ShaderPack("simple-hdr", "Simple HDR shaders", "MaxG2D/ReshadeSimpleHDRShaders", "main",
+               "Lightweight HDR-aware bloom, sharpening and color tools.", hdr=True, category="HDR"),
+    ShaderPack("clshortfuse", "clshortfuse shaders", "clshortfuse/reshade-shaders", "main",
+               "HDR and color correction tools from RenoDX's author.", hdr=True, category="HDR"),
+    ShaderPack("smolbbsoop", "smolbbsoop shaders", "smolbbsoop/smolbbsoopshaders", "main",
+               "SDR-to-HDR converter and radial blur.", hdr=True, category="HDR"),
+    # General
     ShaderPack(STANDARD_PACK, "Standard effects", "crosire/reshade-shaders", "slim",
                "Official ReShade headers and essential effects. Installed with every other pack."),
-    ShaderPack("lilium-hdr", "Lilium HDR shaders", "EndlesslyFlowering/ReShade_HDR_shaders", "master",
-               "HDR analysis, inverse tone mapping and black floor fixes for HDR games.", hdr=True),
-    ShaderPack("simple-hdr", "Simple HDR shaders", "MaxG2D/ReshadeSimpleHDRShaders", "main",
-               "Lightweight HDR-aware sharpening and color tools.", hdr=True),
     ShaderPack("sweetfx", "SweetFX", "CeeJayDK/SweetFX", "master",
                "Classic color grading, sharpening and anti-aliasing suite."),
-    ShaderPack("immerse", "iMMERSE", "martymcmodding/iMMERSE", "main",
-               "Marty McFly's modern essentials, including MXAO and sharpening."),
-    ShaderPack("quint", "qUINT", "martymcmodding/qUINT", "master",
-               "Marty McFly's earlier effects: lighting, bloom and screen-space reflections."),
     ShaderPack("prod80", "prod80", "prod80/prod80-ReShade-Repository", "master",
                "Color correction and film-style grading tools."),
+    ShaderPack("rcas", "RCAS", "RdenBlaauwen/RCAS-for-ReShade", "main",
+               "AMD's robust contrast-adaptive sharpening, as used by FSR.", layout="root"),
+    ShaderPack("glamarye", "Glamarye Fast Effects", "rj200/Glamarye_Fast_Effects_for_ReShade", "main",
+               "One fast all-in-one effect: anti-aliasing, sharpening, ambient occlusion and bloom."),
     ShaderPack("astrayfx", "AstrayFX", "BlueSkyDefender/AstrayFX", "master",
                "Clarity, anti-aliasing and depth-based effects."),
+    ShaderPack("insane", "Insane Shaders", "LordOfLunacy/Insane-Shaders", "master",
+               "Fast anti-aliasing, contrast and depth effects by Lord of Lunacy."),
+    ShaderPack("otisfx", "OtisFX", "FransBouma/OtisFX", "master",
+               "Photo-mode tools: depth of field, framing, lens effects and color filters."),
     ShaderPack("fubax", "Fubax shaders", "Fubaxiusz/fubax-shaders", "master",
                "Perspective correction, chromatic aberration and camera effects."),
-    ShaderPack("dh", "DH shaders", "AlucardDH/dh-reshade-shaders", "master",
-               "Ambient occlusion, global illumination and color tools."),
-    ShaderPack("fxshaders", "FXShaders", "luluco250/FXShaders", "master",
-               "Bloom, depth of field and artistic effects."),
-    ShaderPack("daodan", "Daodan shaders", "Daodan317081/reshade-shaders", "master",
-               "Color isolation, comic and retro effects."),
-    ShaderPack("niceguy", "NiceGuy shaders", "mj-ehsan/NiceGuy-Shaders", "main",
-               "Screen-space ray-traced lighting and reflections."),
     ShaderPack("cshade", "CShade", "papadanku/CShade", "main",
                "Large collection of image processing and convolution effects."),
+    # Lighting and depth
+    ShaderPack("immerse", "iMMERSE", "martymcmodding/iMMERSE", "main",
+               "Marty McFly's modern essentials, including MXAO and sharpening.", category="Lighting and depth"),
+    ShaderPack("meteor", "METEOR", "martymcmodding/METEOR", "main",
+               "Marty McFly's creative effects: local contrast, halftone, long exposure and more. Adds iMMERSE.",
+               category="Lighting and depth", requires=("immerse",)),
+    ShaderPack("quint", "qUINT", "martymcmodding/qUINT", "master",
+               "Marty McFly's earlier effects: lighting, bloom and screen-space reflections.",
+               category="Lighting and depth"),
+    ShaderPack("quarkfx", "QuarkFX", "Zenteon/QuarkFX", "main",
+               "Zenteon's lighting and color effects.", category="Lighting and depth"),
+    ShaderPack("zenteonfx", "ZenteonFX", "Zenteon/ZenteonFX", "main",
+               "Global illumination, ambient occlusion, bloom and local contrast by Zenteon. Adds QuarkFX.",
+               category="Lighting and depth", requires=("quarkfx",)),
+    ShaderPack("dh", "DH shaders", "AlucardDH/dh-reshade-shaders", "master",
+               "Ambient occlusion, global illumination and color tools.", category="Lighting and depth"),
+    ShaderPack("niceguy", "NiceGuy shaders", "mj-ehsan/NiceGuy-Shaders", "main",
+               "Screen-space ray-traced lighting and reflections.", category="Lighting and depth"),
+    ShaderPack("fxshaders", "FXShaders", "luluco250/FXShaders", "master",
+               "Bloom, depth of field and artistic effects.", category="Lighting and depth"),
+    # Retro and stylized
+    ShaderPack("azen", "Azen", "Zenteon/Azen", "main",
+               "Zenteon's stylized effects: digital bloom, pixelation and a nostalgic look.",
+               category="Retro and stylized"),
+    ShaderPack("daodan", "Daodan shaders", "Daodan317081/reshade-shaders", "master",
+               "Color isolation, comic and retro effects.", category="Retro and stylized"),
+    ShaderPack("rsretroarch", "RSRetroArch", "Matsilagi/RSRetroArch", "main",
+               "RetroArch's CRT, handheld and NTSC filters ported to ReShade.", category="Retro and stylized"),
+    ShaderPack("crt-standalone", "CRT-Standalone", "artzox/CRT-Standalone", "main",
+               "A single configurable CRT effect: scanlines, mask, curvature and glow.",
+               category="Retro and stylized", layout="root"),
 )
 PACKS_BY_ID = {pack.id: pack for pack in SHADER_PACKS}
+
+
+def dependents_of(pack_id: str, installed: dict[str, str] | Iterable[str]) -> list[str]:
+    """Installed packs that need pack_id (every pack needs the standard effects' headers)."""
+    return [other for other in installed if other != pack_id and other in PACKS_BY_ID and (
+        pack_id == STANDARD_PACK or pack_id in PACKS_BY_ID[other].requires)]
 
 
 def pack_for_component(component: str) -> ShaderPack | None:
@@ -98,16 +149,26 @@ def installed_packs(install: GameInstall | None) -> dict[str, str]:
     return dict(install.shader_packs) if install else {}
 
 
-def pack_files(archive: zipfile.ZipFile) -> list[tuple[zipfile.ZipInfo, str, PurePosixPath]]:
-    """Return (member, 'Shaders'|'Textures', relative path) for installable files."""
+def pack_files(
+    archive: zipfile.ZipFile, layout: str = "folders",
+) -> list[tuple[zipfile.ZipInfo, str, PurePosixPath]]:
+    """Return (member, 'Shaders'|'Textures', relative path) for installable files.
+
+    layout "root": the effect files sit at the top of the repository (no Shaders folder)."""
     result: list[tuple[zipfile.ZipInfo, str, PurePosixPath]] = []
     total = 0
     for item in archive.infolist():
         if item.is_dir():
             continue
         parts = PurePosixPath(item.filename.replace("\\", "/")).parts
+        if any(part in ("", ".", "..") for part in parts):
+            continue
+        if layout == "root" and len(parts) == 2 and parts[1].casefold().endswith((".fx", ".fxh")):
+            total += item.file_size
+            result.append((item, "Shaders", PurePosixPath(parts[1])))
+            continue
         # GitHub archives wrap everything in "<repo>-<sha>/".
-        if len(parts) < 3 or any(part in ("", ".", "..") for part in parts):
+        if len(parts) < 3:
             continue
         kind = parts[1].casefold()
         if kind not in ("shaders", "textures"):
@@ -176,8 +237,13 @@ class ShaderPackService:
         cached = self._commits.get(pack.id)
         if cached and time.monotonic() - cached[0] < max_age:
             return cached[1]
-        url = f"https://api.github.com/repos/{pack.repo}/commits/{pack.branch}"
-        commit = net.fetch(url, accept="application/vnd.github.sha", max_bytes=64).decode("ascii", "replace").strip()
+        try:
+            commit = net.github_branch_head(pack.repo, pack.branch) or ""
+        except OSError:
+            commit = ""
+        if not commit:  # fall back to the REST API (rate-limited, but ETag-cached)
+            url = f"https://api.github.com/repos/{pack.repo}/commits/{pack.branch}"
+            commit = net.fetch(url, accept="application/vnd.github.sha", max_bytes=64).decode("ascii", "replace").strip()
         if not _SHA.fullmatch(commit):
             raise InstallError(f"GitHub returned an unexpected revision for {pack.name}")
         self._commits[pack.id] = (time.monotonic(), commit)
@@ -223,16 +289,17 @@ class ShaderPackService:
         install = self.installer.store.get(game.id)
         if not install or not install.reshade_version:
             raise InstallError("Install ReShade before adding shader packs")
-        if pack.id != STANDARD_PACK and STANDARD_PACK not in install.shader_packs:
-            self.install(game, PACKS_BY_ID[STANDARD_PACK], allow_backup)
-            install = self.installer.store.get(game.id)
-            assert install is not None
+        for needed in ((STANDARD_PACK,) if pack.id != STANDARD_PACK else ()) + pack.requires:
+            if needed not in install.shader_packs:
+                self.install(game, PACKS_BY_ID[needed], allow_backup)
+                install = self.installer.store.get(game.id)
+                assert install is not None
         commit = commit or self.latest_commit(pack)
         archive = archive or self.download(pack, commit)
         root = self.target_dir(game, install) / "reshade-shaders"
         destinations: set[Path] = set()
         with zipfile.ZipFile(archive) as contents, tempfile.TemporaryDirectory(prefix="shaderdeck-shaders-") as temporary:
-            files = pack_files(contents)
+            files = pack_files(contents, pack.layout)
             if not files:
                 raise InstallError(f"{pack.name} does not contain any ReShade shaders")
             staged: list[tuple[Path, Path]] = []
@@ -261,11 +328,25 @@ class ShaderPackService:
 
     @staticmethod
     def _refresh_ini_record(install: GameInstall, ini: Path) -> None:
-        install.files = [
-            ManagedFile(item.path, item.component, sha256(ini), item.backup, item.previous_component)
-            if Path(item.path) == ini else item
-            for item in install.files
-        ]
+        """Record ReShade.ini as it is now (search paths just added, maybe edits made in game).
+
+        If it is layered over another component's copy (RenoDX over ReShade) and has changed, its snapshot
+        from before the layer goes, as `Installer._record_copy` does: restoring it on removal would undo those
+        changes (the user's presets and hotkeys, these search paths). Removal then hands the file back as it is."""
+        if not ini.is_file():
+            return
+        current = sha256(ini)
+        files = []
+        for item in install.files:
+            if Path(item.path) != ini:
+                files.append(item)
+                continue
+            backup = item.backup
+            if item.previous_component and current != item.sha256 and backup:
+                Path(backup).unlink(missing_ok=True)
+                backup = None
+            files.append(ManagedFile(item.path, item.component, current, backup, item.previous_component))
+        install.files = files
 
     @staticmethod
     def _prune_empty(folder: Path) -> None:
@@ -286,9 +367,13 @@ class ShaderPackService:
         install = self.installer.store.get(game.id)
         if not install or pack_id not in install.shader_packs:
             return install
-        dependents = [other for other in install.shader_packs if other != STANDARD_PACK]
-        if pack_id == STANDARD_PACK and dependents:
-            raise InstallError("Remove the other shader packs before the standard effects they rely on")
+        dependents = dependents_of(pack_id, install.shader_packs)
+        if dependents:
+            names = " and ".join(PACKS_BY_ID[other].name for other in dependents if other in PACKS_BY_ID)
+            if pack_id == STANDARD_PACK:
+                raise InstallError("Remove the other shader packs before the standard effects they rely on")
+            raise InstallError(f"{names} use{'s' if len(dependents) == 1 else ''} this pack's files. Remove "
+                               f"{'it' if len(dependents) == 1 else 'them'} first.")
         root = self.target_dir(game, install) / "reshade-shaders"
         self.installer.uninstall(game.id, f"{COMPONENT_PREFIX}{pack_id}")
         self._prune_empty(root / "Shaders" / pack_id)

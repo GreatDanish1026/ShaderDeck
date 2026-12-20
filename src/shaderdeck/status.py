@@ -99,8 +99,9 @@ GENERIC_DESCRIPTIONS = {
 
 def renodx_view(
     game: Game, install: GameInstall | None, health: InstallHealth | None,
-    match: ModMatch, latest_release: str | None, catalog_loaded: bool,
+    match: ModMatch, latest_release: str | None, catalog_loaded: bool, direct_nexus: bool = False,
 ) -> ComponentView:
+    """direct_nexus: a Premium Nexus key lets a Nexus-only add-on download without the browser."""
     mod = match.mod
     has_install = bool(install and install.renodx_name)
     if not mod:
@@ -130,6 +131,9 @@ def renodx_view(
             return ComponentView("New release", ACCENT, installed_subtitle, "Update", can_install, removable=True)
         return ComponentView("Installed", SUCCESS, installed_subtitle, None, False, removable=True)
     needs_reshade = not bool(install and install.reshade_version)
+    if manual and direct_nexus:
+        return ComponentView("Nexus Mods", ACCENT, subtitle,
+                             "Install with ReShade" if needs_reshade else "Install", can_install)
     if manual:
         return ComponentView("Manual download", WARNING, subtitle, "Get add-on…", can_install)
     badge = "Engine add-on" if match.generic else "Available"
@@ -275,7 +279,7 @@ def next_repair_component(health: InstallHealth) -> str | None:
     for component in ("reshade", "renodx", "luma"):
         if component in affected:
             return component
-    return next((component for component in sorted(affected) if component.startswith("shaders:")), None)
+    return next((component for component in sorted(affected) if component.startswith(("shaders:", "addon:"))), None)
 
 
 def match_renodx(manifest, game: Game, mods: list[RenoDxMod], rules=None) -> ModMatch:
@@ -308,7 +312,7 @@ _RULE_COMPONENTS = ("reshade", "renodx", "luma")
 
 def clean_rule_text(text: str) -> str:
     """RHI prefixes some texts with warning emoji; the UI shows its own icons."""
-    return text.lstrip("\u26a0\ufe0f\u200b \t").strip()
+    return text.lstrip("\u26a0\ufe0f\u200b \t").strip().replace("Github", "GitHub")
 
 
 def install_blocked_reason(rules) -> str | None:
@@ -387,6 +391,36 @@ def limiter_choice_action(install: GameInstall | None, limiter_id: str, game_rea
     if installed:
         return "Switch", game_ready
     return ("Install with ReShade" if needs_reshade else "Install"), game_ready
+
+
+# -- Neural rendering ---------------------------------------------------------------------------
+NEURAL_INTRO = "Experimental DLSS 5 on top of the game's own DLSS. DirectX 12 games, RTX 40 and 50 series cards."
+
+
+def neural_view(
+    game: Game, install: GameInstall | None, health: InstallHealth | None,
+    blockers: list[str], model_ready: bool, latest_release: str | None, new_model: bool = False,
+) -> ComponentView:
+    """The Neural rendering row's header. model_ready: a model file is chosen, or one is in the game.
+    new_model: installed, and the user chose another model file to put in its place."""
+    from .neural import RELEASE_URL, model_text
+
+    if install and install.neural_name:
+        model = {"tested": "tested model", "other": "untested model build", "game": "game's own model"}
+        subtitle = f"{install.neural_name} · {model.get(install.neural_model or '', 'model')}"
+        if _needs_repair(health, "neural"):
+            return ComponentView("Repair needed", ERROR, subtitle, "Repair", game.is_ready, removable=True)
+        if artifact_update_available(install, "neural", RELEASE_URL, latest_release):
+            return ComponentView("New release", ACCENT, subtitle, "Update", game.is_ready, removable=True)
+        if new_model:
+            return ComponentView("Installed", SUCCESS, subtitle, "Use New Model", game.is_ready, removable=True)
+        return ComponentView("Installed", SUCCESS, subtitle, None, False, removable=True)
+    if blockers:
+        return ComponentView("Not available", NEUTRAL, f"{NEURAL_INTRO}\n{blockers[0]}")
+    if not model_ready:
+        return ComponentView("Experimental", WARNING, f"{NEURAL_INTRO}\nChoose NVIDIA's model file below first.",
+                             "Install", False)
+    return ComponentView("Experimental", WARNING, NEURAL_INTRO, "Install", game.is_ready)
 
 
 # -- REFramework ------------------------------------------------------------------------------
@@ -604,3 +638,37 @@ def leftovers_text(names: list[str]) -> str:
     if len(names) == 1:
         return f" {names[0]} changed after it was installed, so it stays in the game folder."
     return f" {_names(names)} changed after they were installed, so they stay in the game folder."
+
+
+def update_detail(component: str, available: str, install: GameInstall | None) -> str:
+    """What an update changes, for the Update All list: "6.4.0 → 6.5.1", "ReLimiter v4.1.16 → v4.1.17"…"""
+    from .history import readable_version
+
+    if not install:
+        return "New release"
+    if component == "reshade":
+        if install.reshade_channel == "nightly":
+            return "Newer Nightly build"
+        return f"{install.reshade_version} → {available}" if install.reshade_version else available
+    if component.startswith("shaders:"):
+        current = install.shader_packs.get(component.removeprefix("shaders:"), "")
+        return f"Newer revision ({current[:7]} → {available[:7]})" if current else "Newer revision"
+    new = readable_version(available)
+    if component.startswith("addon:"):
+        return f"New release ({new})" if new else "New release"
+    name = getattr(install, f"{component}_name", None)
+    if new and name:
+        return f"{name} → {new}"
+    if name:
+        return f"New release of {name}"
+    return f"New release ({new})" if new else "New release"
+
+
+def rollback_text(labels: tuple[str, ...] | list[str], when: float, now: float | None = None) -> str:
+    """Subtitle of the Undo row: what comes back, and from when."""
+    from .history import relative_time
+
+    names = list(dict.fromkeys(labels))
+    joined = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return (f"Puts {joined} back as {'it was' if len(names) == 1 else 'they were'} before the update "
+            f"({relative_time(when, now)})")

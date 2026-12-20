@@ -126,8 +126,15 @@ class GameInstall:
     limiter_name: str | None = None     # display name with version, e.g. "ReLimiter v4.1.16"
     limiter_url: str | None = None
     limiter_release: str | None = None
+    # DLSS 5 neural rendering (neural.py): addon-dlssnr-linux; neural_model says where the model came from.
+    neural_name: str | None = None
+    neural_url: str | None = None
+    neural_release: str | None = None
+    neural_model: str | None = None
     # Shader pack id -> installed repository commit.
     shader_packs: dict[str, str] = field(default_factory=dict)
+    # ReShade add-on id (addons.py) -> installed release fingerprint.
+    addons: dict[str, str] = field(default_factory=dict)
     # Implicit-layer registry value added for Vulkan games (see vulkan.py).
     vulkan_layer: dict[str, Any] | None = None
 

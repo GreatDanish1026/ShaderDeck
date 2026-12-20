@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from gi.repository import Adw, Gtk
 
-from ... import upscalers
+from ... import neural, upscalers
 from ...safe_launch import can_launch
 from ...status import HDR_VARIABLES, launch_view
 from ..widgets import Badge, button, set_action_button
@@ -66,9 +66,13 @@ class LaunchGroup(Adw.PreferencesGroup):
         return self.hdr_row.get_active()
 
     def extra_env(self) -> dict[str, str]:
-        """Variables from the upgrade switches that are on (and shown)."""
-        return upscalers.env_for({key for key, row in self.upgrade_rows.items()
-                                  if row.get_visible() and row.get_active()})
+        """Variables from the upgrade switches that are on (and shown), plus NVAPI for neural rendering."""
+        env = upscalers.env_for({key for key, row in self.upgrade_rows.items()
+                                 if row.get_visible() and row.get_active()})
+        install = self.page.install
+        if install and install.neural_name:
+            env.update(neural.ENV)
+        return env
 
     def refresh(self) -> None:
         page = self.page
@@ -98,7 +102,8 @@ class LaunchGroup(Adw.PreferencesGroup):
         self.options_row.set_subtitle(view.subtitle)
         self.options_row.set_subtitle_selectable(view.badge == "Manual")
         self.badge.show_view(view)
-        set_action_button(self.action, view, self.page.emphasize_installs)
+        # Nothing to load in a game where RHI blocks every mod: don't push the button.
+        set_action_button(self.action, view, self.page.emphasize_installs and not self.page.install_blocked)
         self.action.set_sensitive(view.action_enabled and not page.busy and not page.safe_active)
         self.undo_button.set_visible(view.removable)
         self.undo_button.set_sensitive(not page.safe_active)

@@ -82,7 +82,9 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - `upscalers.py` (2026-12-20): GE-Proton upscaler upgrades as launch-option env vars, the Linux answer to RHI's DLSS
   DLL swapping and to OptiScaler's FSR4-on-Linux setup (its wiki: `PROTON_FSR4_UPGRADE=1`, Mesa 25.2+):
   `PROTON_FSR4_UPGRADE` (AMD, vendor 0x1002) and `PROTON_DLSS_UPGRADE` (NVIDIA), from GE-Proton's README; Valve's
-  Proton doesn't document them. Switches in the Launch group for the GPUs found (`gpu_vendors`, `state.gpu_vendors`).
+  Proton doesn't document them. Switches in the Launch group for the GPUs found (`gpu_vendors`, `state.gpu_vendors`). An AMD card with under 3 GB
+  VRAM (`mem_info_vram_total`) beside another vendor's card is the CPU's iGPU and is left out (the owner's Ryzen
+  iGPU used to offer FSR 4 and OptiScaler's AMD options).
   Every launcher's `apply(..., env=)` takes extra variables (`base.wanted_env` merges HDR's); records keep `env`, and
   `launch_view` asks for an update when the switches differ from the record.
 - ReShade as an `.asi` plugin (2026-12-20): Graphics API choice "Any, through the ASI Loader" = proxy
@@ -108,7 +110,82 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - Backups cover every component (`backups.METADATA_FIELDS`; older backups leave newer fields alone) and
   re-register the Vulkan layer on restore. RenoDX's "Game settings" row has Reset
   (`Installer.reset_renodx_settings`: overwrites the plan's keys, for pre-rules installs).
-- `shaders.py`: 14 curated packs installed to `reshade-shaders/{Shaders,Textures}/<pack>/`.
+- Update UX (Tier 2 item 11, 2026-12-20):
+  - `history.py`: per-game log (`data/history.json`, 100 events a game) built by diffing the install record
+    on every `InstallStore.save/remove` (`store.observer` = `History.observe`), so every code path is covered.
+    Saves within 15 s for one component merge (installed+updated = installed; installed+removed = nothing).
+    A release id going from None to a value (update-check baseline) isn't an update. `history.cause(label)`
+    (thread-local) tags events ("Update All", "Automatic update", "Undo update"). Files › History opens
+    `HistoryDialog` (maintenance.py).
+  - `rollback.py`: before Update All touches a game, `RollbackService.snapshot` exports it with the backup
+    format to `data/rollback/<game>.zip`; `seal` records the changed components and a fingerprint of the
+    record. Files › "Undo last update" only while the record still matches (later changes hide it). Undo
+    removes the updated components' files not in the snapshot, then `backups.restore(keep_settings=True)`
+    (existing .ini/.toml stay as they are now). This is the general form of RHI's pulled-release rollback.
+    Updates from a component's own Update button on the game page are NOT snapshotted (only Update All).
+  - `ui/updates_dialog.py`: Update All lists updates per game with `status.update_detail` ("6.4.0 → 6.5.1")
+    and a checkbox each; unticked ones stay pending. "Install updates automatically" (`settings.auto_update`,
+    off by default; also in the dialog): after the startup check, `window._update_automatically` runs
+    everything except games whose exe is running (`game_process_running`).
+- `app_updates.py` (2026-12-20): ShaderDeck's own update check. Newest tag from `releases/latest` (redirect, no
+  API), notes from `data/<id>.metainfo.xml` at that tag (raw GitHub), at most once a day (`cache/app-update.json`).
+  Flathub installs (`flatpak info --show-origin` on the host = flathub) never check: the software center does.
+  Others get `window.app_banner` (content pane) → Details dialog: Open Release Page / Later / Skip This Version
+  (`settings.skipped_app_version`). Never downloads or installs itself. Preferences › Updates has the switch
+  (`settings.check_app_updates`, on) and Check Now (reports "Couldn't reach GitHub" rather than "up to date").
+  **Needs the repository public and real releases**: while private, every check fails quietly.
+  Release steps: bump `__version__`, add `<release version=… date=…>` with a `<description>` to the metainfo
+  (that's the What's New text), commit, tag `vX.Y.Z`, push the tag, create the GitHub release and attach
+  the `.flatpak` bundle (`flatpak build-bundle ~/.local/share/flatpak/repo ShaderDeck.flatpak
+  io.github.GreatDanish1026.ShaderDeck`).
+- `nexus.py` (Tier 2 item 9, 2026-12-20): Nexus Mods with a personal API key (`settings.nexus_api_key`,
+  `nexus_account` = (name, premium) from `users/validate.json`; Preferences › Nexus Mods). No SSO: it needs an
+  app registered with Nexus (RHI's slug is RHI's own). `NexusClient` sends `apikey` + `Application-Name`;
+  `main_file` = newest MAIN file (as RHI). RenoDX rows whose mod is Nexus-only (`parse_mod_url(source_url)`,
+  no direct URL): Premium → `renodx_view(direct_nexus=True)` "Install" downloads via `download_link.json`
+  into `cache/nexus/<game>-<mod>-<file>/`; with any key, "Open on Nexus Mods" opens the Files tab with the
+  main file selected (`files_page`, `&nmm=1` when the handler is on). nxm:// (free accounts): the app has
+  `HANDLES_OPEN`, `run(sys.argv)` and `Exec=shaderdeck %U`; `window.handle_nxm` downloads to Downloads and
+  hands it to the RenoDX row when it is waiting for that mod (`watching_for`/`found_download`), else
+  toasts. The desktop file does NOT claim `x-scheme-handler/nxm` (no clash with other mod managers);
+  the opt-in switch edits `~/.config/mimeapps.list` directly (works in the Flatpak via home access) and
+  restores the previous default (`settings.nexus_previous_handler`). Switch disabled when no installed
+  desktop file (source runs). Checked: unit tests with a fake API, sandbox dialogs, the Flatpak taking an
+  nxm arg. NOT checked against the real API (no key here) or a real click on Nexus.
+- `addons.py` + `ui/sections/reshade_addons.py` (Tier 2 item 8, 2026-12-20; NOT `ui/sections/addons.py`,
+  which holds the RenoDX/Luma rows): ReShade add-on manager, "ReShade add-ons" expander under Mods. Catalog =
+  crosire's `Addons.ini` (list branch, raw GitHub, `net.fetch` ETag cache, offline from `net.cached`) +
+  `EXTRAS` (RHI's: HDR Metadata, RenoDX Upgrade/DLSS Fix/DevKit, Screenshot Discord Fix, two REST forks).
+  `SKIPPED`: RenoDX and Display Commander (own sections), OBS Capture, 3DGameBridge, window transparency
+  (Windows-only); entries without downloads drop out. Ids are name slugs (`slug(split_name(...))`).
+  `AddonService.install`: `.addon64`/`.addon32`/`.addon` beside ReShade (`limiter_target_dir`), zips' `.fx/.fxh`
+  to `reshade-shaders/Shaders/addon-<id>/` (+ search paths); component `addon:<id>`, record
+  `GameInstall.addons` (id → `remote_artifact_version` fingerprint), in backups, Update All, repair.
+  `group="rest"`: one REST variant per game (same file name), installing another switches. 32-bit games
+  show "64-bit only" where there's no build. All 25 downloaded and installed for real into synthetic
+  64/32-bit games; none tried in a live game.
+- `neural.py` + `Installer.install_neural` + `ui/sections/neural.py` (2026-12-20, the last feature for now): DLSS 5
+  neural rendering. RHI's methods (GITC Uplift, DLSS5 Tool/Feeder, NR OptiScaler forks) go through the driver's NGX
+  dispatch, which fails under Proton (OTA updater missing: black screen, FAIL_OutOfDate). ShaderDeck uses NapXDD's
+  `addon-dlssnr-linux` (GPL-3.0, `releases/latest/download/{dlssnr-linux.addon64,nvngx.dll_nrfwd.dll}`), which calls
+  the model directly through a forwarder; it runs on the game's DLSS-SR output (D3D12, ReShade as dxgi.dll, 64-bit,
+  RTX 40/50). `nvngx_dlssnr.dll` is NVIDIA's and not redistributable (RHI hosts builds on rhi-repo releases; we don't
+  use them): the user picks a file (`neural.looks_like_model`: MZ, >20 MB), or a game's own copy is used and never
+  replaced. `model_kind` compares with the one build the add-on author found stable (`TESTED_SHA256`); others
+  crashed games. Record `neural_name/url/release/model`, component `"neural"`, removed with ReShade. Launch options
+  add `PROTON_ENABLE_NVAPI=1` (Valve) and `PROTON_FORCE_NVAPI=1` (GE/cachyos) via `LaunchGroup.extra_env`;
+  `sync_launch_options` now also re-applies when env differs. Shown on NVIDIA computers (the owner: RTX 5080, driver
+  620.x; the AMD GPU is the CPU's iGPU). Real add-on download checked in a synthetic game; NOT tried in a live game.
+- `shaders.py`: 27 curated packs installed to `reshade-shaders/{Shaders,Textures}/<pack>/`, grouped by
+  `category` (`CATEGORIES`: HDR, General, Lighting and depth, Retro and stylized) under headings in the
+  expander. Tier 2 item 7 (2026-12-20) added Pumbo AutoHDR, clshortfuse, smolbbsoop, RCAS, Glamarye, Insane,
+  OtisFX, METEOR, QuarkFX, ZenteonFX, Azen, RSRetroArch, CRT-Standalone. `layout="root"` takes top-level
+  `.fx/.fxh` (RCAS, CRT-Standalone). `requires` installs header packs first and blocks their removal
+  (`dependents_of`): METEOR → iMMERSE (`MartysMods/mmx_*.fxh`), ZenteonFX → QuarkFX (`QuarkCommon.fxh`); RHI's
+  "Azen requires smolbbsoop" is wrong (Azen only includes ReShade.fxh). Update checks use git's smart-HTTP ref
+  list (`net.github_branch_head`, not rate-limited), with the REST API as fallback. All 27 were installed for
+  real into a synthetic game; only `technicolor.fx`/`template.fx` names repeat across packs (separate folders).
+  Not done: Lilium/Pumbo from releases (branch heads are fine), include scan, profiles, preset resolver.
 - Bottles (2026-12-20, `discover_bottles`, `launchers/bottles.py`): one game per `External_Programs` entry
   of `<data>/bottles/<name>/bottle.yml` (native `~/.local/share/bottles`, Flatpak
   `~/.var/app/com.usebottles.bottles/data/bottles`, plus absolute bottle paths in `library.yml`). Id
@@ -141,6 +218,34 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   but the old Flatpak's data was identical to `~/.local/share/shaderdeck`, which `config.py` copies.
 - `host.py`: host processes/commands, via `flatpak-spawn --host` inside the sandbox.
 - `config.py`: XDG dirs; inside Flatpak, copies `~/.local/share/shaderdeck` once (marker `.migrated`).
+
+## Security rules (audit 2026-12-20)
+
+- `net.py` installs a global urllib opener at import: only HTTPS is opened (plain HTTP only to loopback, for
+  tests), and `Authorization`/`apikey` are dropped when a redirect changes host (urllib copies every header
+  by default). Any new download code gets this automatically: don't build a separate opener.
+- `widgets.open_uri` opens only http(s): links often come from downloaded data (mod pages, RHI notes,
+  Addons.ini), which must not be able to fire `steam://`, `file://` or other handlers.
+- File names from downloaded lists are sanitised; a direct (non-zip) add-on download must be named
+  `.addon/.addon32/.addon64`. Archive members with `..`/absolute paths are skipped or refused; backup restore
+  resolves symlinks and checks the target stays in the game/prefix root.
+- New components must be added to `backups._manifest`'s `allowed_components`, or their backups won't restore.
+
+## Rules from the full code review (2026-12-20)
+
+- `InstallStore` is shared across threads: it holds a lock and writes through `mkstemp`. A worker that read a record
+  earlier must not `save()` it back: use `store.update(game_id, change)`, which re-reads under the lock.
+- Process checks: `host.running_names(names)` looks once at the process list (one `ps` in the Flatpak, a host command
+  that can take seconds). Call it off the main thread; it matches names with spaces against whole `ps` lines.
+- Undo restores first (restore validates everything before writing) and only then removes files the update added.
+  A failed snapshot discards the previous one, and Update All seals only games whose snapshot succeeded.
+- Changing a layered ReShade.ini outside `_record_copy` (packs, add-ons: `ShaderPackService._refresh_ini_record`)
+  drops its pre-layer snapshot when the content changed.
+- Group switches (REST variants) check the new add-on can install before removing the old one. Add-on zips: one
+  file per name (identical copies are fine, x64/x86 folders pick by bitness, anything else is refused).
+- Known and accepted: the Flatpak's `--talk-name=org.freedesktop.Flatpak` (host commands for Steam shutdown,
+  bottles-cli, process checks) plus `--filesystem=home` means the sandbox doesn't confine the app; Flathub
+  review will ask about it. Downloads have no signatures beyond TLS (none of the upstreams publish any).
 
 ## Facts learned the hard way
 
@@ -406,5 +511,4 @@ REFramework; the generic per-component record is still open, components still ge
 - DLSS upgrade: `PROTON_DLSS_UPGRADE=1`. FSR4 upgrade env vars depend on the Proton build (verify).
 - DLSS presets via dxvk-nvapi `DXVK_NVAPI_DRS_SETTINGS` instead of NVIDIA profiles.
 
-**Not applicable**: NVIDIA driver/profile settings, MFG/FG unlockers, HSF, RTX Encore, DLSS 5 neural
-rendering, BFI Presenter, RTX HDR/Auto HDR, display modes, overlay, achievements.
+**Not applicable**: NVIDIA driver/profile settings, MFG/FG unlockers, HSF, RTX Encore, BFI Presenter, RTX HDR/Auto HDR, display modes, overlay, achievements.
