@@ -47,7 +47,7 @@
         {
           "type": "git",
           "url": "https://github.com/GreatDanish1026/ShaderDeck.git",
-          "tag": "v0.3.1",
+          "tag": "v1.0.0",
           "commit": "535554d5466c03d9001dcdc4a1c330e6060259b7"
         }
       ]
