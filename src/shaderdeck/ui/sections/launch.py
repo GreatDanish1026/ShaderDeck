@@ -4,7 +4,8 @@ from typing import TYPE_CHECKING
 
 from gi.repository import Adw, Gtk
 
-from ...safe_launch import launch_uri
+from ... import upscalers
+from ...safe_launch import can_launch
 from ...status import HDR_VARIABLES, launch_view
 from ..widgets import Badge, button, set_action_button
 
@@ -37,6 +38,17 @@ class LaunchGroup(Adw.PreferencesGroup):
         self.hdr_row.connect("notify::active", lambda *_: None if self._loading else page.refresh())
         self.add(self.hdr_row)
 
+        # GE-Proton upscaler upgrades, one switch per GPU vendor in this computer (upscalers.py).
+        self.upgrade_rows: dict[str, Adw.SwitchRow] = {}
+        for upgrade in upscalers.UPGRADES:
+            row = Adw.SwitchRow(use_markup=False, active=False, visible=False)
+            row.set_title(upgrade.title)
+            row.set_subtitle(upgrade.subtitle)
+            row.set_tooltip_text(f"Sets {upgrade.variable}=1")
+            row.connect("notify::active", lambda *_: None if self._loading else page.refresh())
+            self.upgrade_rows[upgrade.id] = row
+            self.add(row)
+
         self.current_row = Adw.ActionRow(use_markup=False, title="Exact options", subtitle_selectable=True, subtitle_lines=4)
         self.current_row.add_css_class("property")
         self.add(self.current_row)
@@ -53,6 +65,11 @@ class LaunchGroup(Adw.PreferencesGroup):
     def hdr_enabled(self) -> bool:
         return self.hdr_row.get_active()
 
+    def extra_env(self) -> dict[str, str]:
+        """Variables from the upgrade switches that are on (and shown)."""
+        return upscalers.env_for({key for key, row in self.upgrade_rows.items()
+                                  if row.get_visible() and row.get_active()})
+
     def refresh(self) -> None:
         page = self.page
         game = page.game
@@ -66,9 +83,17 @@ class LaunchGroup(Adw.PreferencesGroup):
             self._record_game = game.id
             self._loading = True
             self.hdr_row.set_active(bool(getattr(status.record, "hdr", True)) if status.record else True)
+            applied = dict(getattr(status.record, "env", None) or {}) if status.record else {}
+            for upgrade in upscalers.UPGRADES:
+                self.upgrade_rows[upgrade.id].set_active(upgrade.variable in applied)
             self._loading = False
+        supported = bool(launchers.backend(game)) and not (game.native_linux and not game.executable)
+        applied = dict(getattr(status.record, "env", None) or {}) if status.record else {}
+        offered = {upgrade.id for upgrade in upscalers.available(page.state.gpu_vendors, applied)}
+        for key, row in self.upgrade_rows.items():
+            row.set_visible(supported and key in offered)  # before extra_env(), which reads visibility
         proxy, arguments = page.desired_launch()
-        view = launch_view(game, status, name, proxy, arguments, self.hdr_enabled())
+        view = launch_view(game, status, name, proxy, arguments, self.hdr_enabled(), self.extra_env())
         self.options_row.set_title(f"{name} launch options" if launchers.backend(game) else "Launch options")
         self.options_row.set_subtitle(view.subtitle)
         self.options_row.set_subtitle_selectable(view.badge == "Manual")
@@ -77,11 +102,10 @@ class LaunchGroup(Adw.PreferencesGroup):
         self.action.set_sensitive(view.action_enabled and not page.busy and not page.safe_active)
         self.undo_button.set_visible(view.removable)
         self.undo_button.set_sensitive(not page.safe_active)
-        supported = bool(launchers.backend(game)) and not (game.native_linux and not game.executable)
         self.hdr_row.set_visible(supported)
         self.current_row.set_visible(supported and bool(status.current))
         self.current_row.set_subtitle(status.current or "")
-        self.safe_row.set_visible(bool(launch_uri(game)) and bool(page.install and page.install.files))
+        self.safe_row.set_visible(can_launch(game) and bool(page.install and page.install.files))
         self.safe_button.set_sensitive(self.safe_launch_ready())
         if page.health and not page.health.healthy and page.health.managed_files:
             self.safe_row.set_subtitle("Repair the installed files before launching without mods")
@@ -95,7 +119,7 @@ class LaunchGroup(Adw.PreferencesGroup):
         game = page.game
         install = page.install
         return bool(
-            game and game.is_ready and launch_uri(game) and install and install.files
+            game and game.is_ready and can_launch(game) and install and install.files
             and not page.safe_active and not page.busy
             and not (page.health and not page.health.healthy)
         )

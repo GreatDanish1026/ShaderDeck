@@ -2,10 +2,11 @@
 Name=ShaderDeck
 Comment=Install ReShade, RenoDX, Luma and shader packs into Windows games
 Exec=shaderdeck
-Icon=io.github.shaderdeck.ShaderDeck
+Icon=io.github.GreatDanish1026.ShaderDeck
 Terminal=false
 Type=Application
 Categories=Game;
 Keywords=ReShade;RenoDX;Luma;HDR;Shaders;Vulkan;Steam;Heroic;Lutris;Proton;
 StartupNotify=true
+X-Flatpak-RenamedFrom=io.github.shaderdeck.ShaderDeck.desktop;
 

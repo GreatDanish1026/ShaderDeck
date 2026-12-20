@@ -7,13 +7,16 @@ The application is designed for Bazzite and other gaming-focused Linux distribut
 ## Features
 
 - **One-step HDR setup.** For an unmodded game, one button installs the latest full-add-on ReShade, the matching RenoDX add-on (or a generic Unreal, Unity or Source engine add-on) and the launcher's launch options.
-- **Game discovery** for Steam (native and Flatpak, every library folder), Heroic (Epic, GOG, Amazon) and Lutris (native and Flatpak), plus any Windows `.exe` you add. A full scan takes well under a second.
+- **Game discovery** for Steam (native and Flatpak, every library folder), Heroic (Epic, GOG, Amazon), Lutris and Bottles (native and Flatpak), plus any Windows `.exe` you add. A full scan takes well under a second.
 - **ReShade** Stable or Nightly, 32- or 64-bit from the executable's PE header, as `dxgi`, `d3d11`, `d3d10`, `d3d9` or `opengl32`. The graphics API is detected from the executable and engine DLLs, and curated rules can override it.
 - **Vulkan (experimental).** Windows Vulkan games get ReShade as a Vulkan layer: the official Khronos loader beside the game, the layer manifest, and an implicit-layer entry in the Wine prefix registry. The registry is edited as text, so Wine is never run against a Proton prefix.
 - **RenoDX and Luma** matched from their live catalogs, RHI's RenoDX database and a curated, schema-validated game manifest. Add-ons hosted on Nexus Mods or Discord open in your browser, and ShaderDeck spots the finished download in your Downloads folder and offers to install it.
 - **Per-game compatibility data from [RHI](https://github.com/RankFTW/RHI).** Warnings before installs RHI's testers advise against (for example RenoDX in games with well-tuned native HDR), notes and links for each mod, the right install folder and graphics API for games that need one, per-game UE-Extended and Unity settings for RenoDX, and launchers and tools hidden from the library. RHI's manifest ships with ShaderDeck; everything refreshes from GitHub and is cached for offline use.
 - **Shader packs.** Fourteen curated collections, including the Lilium and Simple HDR packs, install into per-pack folders beside ReShade and update from their repositories. Only the official repository provides the shared `ReShade.fxh` headers.
-- **Launch options** for Steam, Heroic and Lutris: the DLL override plus `PROTON_ENABLE_WAYLAND=1` and `PROTON_ENABLE_HDR=1`, keeping your existing options. Steam rewrites its config when it exits, so ShaderDeck offers to close Steam first and lets you re-apply options Steam reverted.
+- **Frame limiters.** ReLimiter (v4 on NVIDIA, v3 otherwise) or Display Commander as ReShade add-ons, one per game.
+- **Other tools.** REFramework for RE Engine games (installed before ReShade, as those games need), OptiScaler (stable or nightly builds, DLSS inputs on AMD and Intel, and OptiPatcher for games it supports), and the Ultimate ASI Loader under a DLL name you pick. ReShade and OptiScaler can also load as `.asi` plugins through the ASI Loader, which leaves `dxgi.dll` free for other mods.
+- **Upscaler upgrades** through GE-Proton launch options: FSR 4 on AMD RDNA 3/4 (`PROTON_FSR4_UPGRADE=1`) and the newest DLSS on NVIDIA (`PROTON_DLSS_UPGRADE=1`), offered for the GPUs in your computer.
+- **Launch options** for Steam, Heroic, Lutris and Bottles: the DLL override plus `PROTON_ENABLE_WAYLAND=1` and `PROTON_ENABLE_HDR=1`, keeping your existing options. Steam rewrites its config when it exits, so ShaderDeck offers to close Steam first and lets you re-apply options Steam reverted.
 - **Safety.** Every managed file is checksummed, replaced files are backed up and restored, and modified files are never deleted. Launcher settings changed outside ShaderDeck are left untouched.
 - **Maintenance.** Verify and repair, portable `.shaderdeck.zip` backups, reusable ReShade INI templates, RenoDX peak brightness, launching a game without mods, and a guarded Update All across every managed game.
 - **Drag and drop** for INI templates, RenoDX add-ons, backups and game executables.
@@ -52,11 +55,11 @@ shaderdeck
 
 ```bash
 flatpak install --user flathub org.gnome.Sdk//50 org.flatpak.Builder
-flatpak run org.flatpak.Builder --user --install --force-clean build-dir packaging/io.github.shaderdeck.ShaderDeck.json
-flatpak run io.github.shaderdeck.ShaderDeck
+flatpak run org.flatpak.Builder --user --install --force-clean build-dir packaging/io.github.GreatDanish1026.ShaderDeck.json
+flatpak run io.github.GreatDanish1026.ShaderDeck
 ```
 
-The sandbox can write to your home folder and removable drives, because a mod manager has to write into game folders. It also gets the Flatpak Steam, Heroic and Lutris data folders, which `--filesystem=home` does not include, and `org.freedesktop.Flatpak` so it can see running games and close Steam on the host. On first run it copies existing records from `~/.local/share/shaderdeck`.
+The sandbox can write to your home folder and removable drives, because a mod manager has to write into game folders. It also gets the Flatpak Steam, Heroic, Lutris and Bottles data folders, which `--filesystem=home` does not include, and `org.freedesktop.Flatpak` so it can see running games and close Steam on the host. On first run it copies existing records from `~/.local/share/shaderdeck`.
 
 ## Safety model
 
@@ -71,8 +74,9 @@ Portable backups contain only ShaderDeck-managed files beneath the selected game
 - Vulkan support is experimental and needs the game's Wine prefix to exist (launch the game once first).
 - Games with ambiguous renderer evidence still need the graphics API checked by hand.
 - Native Linux games can't use Windows ReShade.
-- Bottles discovery isn't implemented; add those games with their executable.
+- Bottles keeps DLL overrides and environment variables per bottle, so launch options set for one game also apply to the other programs in its bottle.
 - Heroic and Lutris must have saved settings for a game (open its settings once) before launch options can be managed.
+- The upscaler upgrades need GE-Proton (or a fork such as Proton-EM or proton-cachyos); Valve's Proton ignores them.
 
 ## Project layout
 

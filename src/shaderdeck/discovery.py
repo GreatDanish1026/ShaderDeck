@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+from .launchers.bottles import bottles_data_roots
 from .launchers.lutris import lutris_config_path
 from .models import Game
 
@@ -201,9 +202,15 @@ def executable_labels(executables: Iterable[Path]) -> list[str]:
     ]
 
 
-def _game(game_id: str, name: str, store: str, install_dir: Path, **kwargs: object) -> Game:
+def _game(
+    game_id: str, name: str, store: str, install_dir: Path,
+    preferred: Path | None = None, **kwargs: object,
+) -> Game:
     scan = scan_directory(install_dir)
     executables = scan.executables
+    if preferred is not None:
+        # The launcher names the exe it starts (Bottles): put it first, even outside the scan.
+        executables = [preferred] + [path for path in executables if path != preferred]
     executable = executables[0] if executables else None
     engine = engine_from_scan(scan)
     return Game(
@@ -508,9 +515,140 @@ def discover_lutris(database: Path | None = None) -> list[Game]:
     return games
 
 
+# Folders that hold one folder per game, deepest first: a game's root is the folder right below.
+_GAME_CONTAINERS = (
+    ("steamapps", "common"), ("gog galaxy", "games"), ("ubisoft game launcher", "games"),
+    ("ea games",), ("epic games",), ("gog games",), ("games",),
+    ("program files",), ("program files (x86)",),
+)
+
+
+def bottles_install_root(executable: Path) -> Path:
+    """Guess a game's root folder from the executable a Bottles program points at.
+
+    Bottles only records the executable. Engine detection and RHI's install paths need the
+    game's root (Unreal's Engine/ folder sits there, the exe is deep in Binaries/Win64), so
+    climb to the folder right below a known container such as "Program Files" or
+    "steamapps/common"; failing that, out of an Unreal Binaries folder; else the exe's folder.
+    A container that is the exe's own folder doesn't count (a game straight in Program Files).
+    """
+    parts = executable.parent.parts
+    folded = [part.casefold() for part in parts]
+    for container in _GAME_CONTAINERS:
+        size = len(container)
+        for index in range(len(folded) - size - 1, -1, -1):
+            if tuple(folded[index:index + size]) == container:
+                return Path(*parts[: index + size + 1])
+    if "binaries" in folded:
+        # Unreal: <root>/<Project>/Binaries/Win64/<exe>, with Engine/ beside <Project>.
+        index = len(folded) - 1 - folded[::-1].index("binaries")
+        if index >= 2:
+            return Path(*parts[: index - 1])
+    return executable.parent
+    return executable.parent
+
+
+def _bottle_dirs(root: Path) -> list[Path]:
+    """Bottles in a Bottles data folder, plus custom-location bottles its library lists."""
+    found = [path.parent for path in sorted((root / "bottles").glob("*/bottle.yml"))]
+    try:
+        import yaml
+
+        library = yaml.safe_load((root / "library.yml").read_text(encoding="utf-8")) or {}
+    except Exception:
+        library = {}
+    if isinstance(library, dict):
+        for entry in library.values():
+            bottle = entry.get("bottle") if isinstance(entry, dict) else None
+            raw = bottle.get("path") if isinstance(bottle, dict) else None
+            if raw and Path(str(raw)).is_absolute() and (Path(str(raw)) / "bottle.yml").is_file():
+                found.append(Path(str(raw)))
+    unique: dict[object, Path] = {}
+    for path in found:
+        unique.setdefault(_identity(path), path)
+    return list(unique.values())
+
+
+def _bottles_covers(root: Path) -> dict[tuple[str, str], Path]:
+    """Library artwork Bottles downloaded (SteamGridDB): (bottle, program id) → image."""
+    try:
+        import yaml
+
+        library = yaml.safe_load((root / "library.yml").read_text(encoding="utf-8")) or {}
+    except Exception:
+        return {}
+    covers: dict[tuple[str, str], Path] = {}
+    if not isinstance(library, dict):
+        return covers
+    for entry in library.values():
+        if not isinstance(entry, dict):
+            continue
+        thumbnail = str(entry.get("thumbnail") or "")
+        bottle = entry.get("bottle") if isinstance(entry.get("bottle"), dict) else {}
+        if thumbnail.startswith("grid:"):
+            image = root / "grids" / thumbnail.removeprefix("grid:")
+            if image.is_file():
+                covers[(str(bottle.get("name") or ""), str(entry.get("id") or ""))] = image
+    return covers
+
+
+def discover_bottles(roots: Iterable[Path] | None = None) -> list[Game]:
+    """Programs added to Bottles (native or Flatpak), one game per program."""
+    try:
+        import yaml
+    except ImportError:
+        return []
+    pending: list[tuple[str, str, Path, dict[str, object]]] = []
+    seen: set[str] = set()
+    for root in roots or bottles_data_roots():
+        if not root.is_dir():
+            continue
+        covers = _bottles_covers(root)
+        for bottle_dir in _bottle_dirs(root):
+            bottle_dir = bottle_dir.resolve()
+            config = bottle_dir / "bottle.yml"
+            try:
+                document = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
+            except Exception:
+                continue
+            if not isinstance(document, dict):
+                continue
+            bottle_name = str(document.get("Name") or bottle_dir.name)
+            programs = document.get("External_Programs")
+            if not isinstance(programs, dict):
+                continue
+            for program_id, program in programs.items():
+                if not isinstance(program, dict) or program.get("removed"):
+                    continue
+                raw = program.get("path")
+                if not raw:
+                    continue
+                executable = Path(os.path.expandvars(str(raw))).expanduser()
+                if not executable.is_absolute():
+                    executable = bottle_dir / executable
+                if executable.suffix.casefold() != ".exe" or not executable.is_file():
+                    continue
+                executable = executable.resolve()
+                game_id = f"bottles:{bottle_name}:{program_id}"
+                if game_id in seen:
+                    continue
+                seen.add(game_id)
+                name = str(program.get("name") or executable.stem)
+                cover = covers.get((bottle_name, str(program_id)))
+                pending.append((game_id, name, bottles_install_root(executable), dict(
+                    app_id=str(program_id), config_path=config, prefix=bottle_dir,
+                    bottle=bottle_name, program=name, preferred=executable,
+                    cover_url=cover.as_uri() if cover else None,
+                )))
+    return _build_games(pending, "Bottles")
+
+
 def discover_games() -> list[Game]:
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        providers = [pool.submit(provider) for provider in (discover_steam, discover_heroic, discover_lutris)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        providers = [
+            pool.submit(provider)
+            for provider in (discover_steam, discover_heroic, discover_lutris, discover_bottles)
+        ]
         games = [game for future in providers for game in future.result()]
     unique = {game.id: game for game in games}
     return sorted(unique.values(), key=lambda game: game.name.casefold())

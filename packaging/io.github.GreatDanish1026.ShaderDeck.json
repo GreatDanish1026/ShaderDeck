@@ -1,5 +1,5 @@
 {
-  "app-id": "io.github.shaderdeck.ShaderDeck",
+  "app-id": "io.github.GreatDanish1026.ShaderDeck",
   "runtime": "org.gnome.Platform",
   "runtime-version": "50",
   "sdk": "org.gnome.Sdk",
@@ -14,6 +14,7 @@
     "--filesystem=~/.var/app/com.valvesoftware.Steam",
     "--filesystem=~/.var/app/com.heroicgameslauncher.hgl",
     "--filesystem=~/.var/app/net.lutris.Lutris",
+    "--filesystem=~/.var/app/com.usebottles.bottles",
     "--filesystem=/run/media",
     "--filesystem=/mnt",
     "--talk-name=org.freedesktop.Flatpak"
@@ -38,9 +39,9 @@
       "buildsystem": "simple",
       "build-commands": [
         "pip3 install --verbose --no-index --no-deps --no-build-isolation --prefix=${FLATPAK_DEST} .",
-        "install -Dm644 data/io.github.shaderdeck.ShaderDeck.desktop ${FLATPAK_DEST}/share/applications/io.github.shaderdeck.ShaderDeck.desktop",
-        "install -Dm644 data/io.github.shaderdeck.ShaderDeck.metainfo.xml ${FLATPAK_DEST}/share/metainfo/io.github.shaderdeck.ShaderDeck.metainfo.xml",
-        "install -Dm644 data/io.github.shaderdeck.ShaderDeck.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/io.github.shaderdeck.ShaderDeck.svg"
+        "install -Dm644 data/io.github.GreatDanish1026.ShaderDeck.desktop ${FLATPAK_DEST}/share/applications/io.github.GreatDanish1026.ShaderDeck.desktop",
+        "install -Dm644 data/io.github.GreatDanish1026.ShaderDeck.metainfo.xml ${FLATPAK_DEST}/share/metainfo/io.github.GreatDanish1026.ShaderDeck.metainfo.xml",
+        "install -Dm644 data/io.github.GreatDanish1026.ShaderDeck.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/io.github.GreatDanish1026.ShaderDeck.svg"
       ],
       "sources": [{ "type": "dir", "path": "..", "skip": [".git", "build-dir", ".flatpak-builder", "repo"] }]
     }

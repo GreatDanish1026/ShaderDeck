@@ -15,7 +15,7 @@ from .. import asi_loader, net, optiscaler, progress, reframework
 from ..limiters import Limiter, limiter_for, release_tag
 from ..models import Game, GameInstall, InstallHealth
 from ..rules import GameRules, rules_executable
-from ..safe_launch import game_process_running, launch_uri
+from ..safe_launch import can_launch, game_process_running
 from ..status import (
     ModMatch, callout_text, install_blocked_reason, install_warnings, is_source_fallback, match_luma_mod,
     VAC_NOTICE, ComponentView, blocked_view, conflict_text, install_confirmation, leftovers_text, match_renodx, needs_reframework_first, next_repair_component, quick_setup_offers_renodx,
@@ -44,6 +44,7 @@ API_CHOICES = [
     ("DirectX 9", "d3d9.dll"),
     ("OpenGL", "opengl32.dll"),
     ("Vulkan (experimental)", VULKAN_PROXY),
+    ("Any, through the ASI Loader", asi_loader.RESHADE_ASI),
 ]
 COMPONENT_NAMES = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "Frame limiter",
                    "reframework": "REFramework", "asi": "ASI Loader", "optiscaler": "OptiScaler"}
@@ -83,10 +84,11 @@ def install_asi(services, state, game: Game, dll_name: str, allow_backup: bool, 
 
 
 def install_optiscaler(services, state, game: Game, dll_name: str, dlss_inputs: bool, allow_backup: bool,
-                       release: str | None = None) -> object:
+                       release: str | None = None, nightly: bool = False) -> object:
     """Install OptiScaler (blocking): the release is downloaded and unpacked once, then copied."""
-    release = release or state.artifact_versions.get(optiscaler.LATEST_URL)
-    return services.installer.install_optiscaler(game, dll_name, dlss_inputs, allow_backup, release)
+    release = release or state.artifact_versions.get(optiscaler.NIGHTLY_URL if nightly else optiscaler.LATEST_URL)
+    return services.installer.install_optiscaler(game, dll_name, dlss_inputs, allow_backup, release,
+                                                 nightly=nightly)
 
 
 def install_reshade_channel(services, state, game: Game, proxy: str, channel: str, allow_backup: bool) -> object:
@@ -294,6 +296,8 @@ class GamePage(Gtk.Box):
             owners = self.services.installer.dll_owners(install, self.game.executable.parent)
             if owners.get("reshade64.dll") == "reshade" or owners.get(proxy.casefold()) == "optiscaler":
                 return f"{optiscaler.RESHADE_NAME}, loaded by OptiScaler"
+        if proxy == asi_loader.RESHADE_ASI:
+            return "ReShade.asi, loaded by the ASI Loader"
         return "Vulkan layer" if proxy == VULKAN_PROXY else proxy
 
     # -- Selection ------------------------------------------------------------
@@ -311,6 +315,7 @@ class GamePage(Gtk.Box):
         self._show_vac()
         self._check_vac(game)
         self.reshade_row.load_game(game)
+        self.optiscaler_row.load_game(self.services.store.get(game.id))
         self._apply_recommendation()
         self._match()
         self.refresh()
@@ -408,7 +413,8 @@ class GamePage(Gtk.Box):
         if install and install.asi_url:
             self.window.ensure_artifact_version(install.asi_url, self.game.id, "asi")
         if install and install.optiscaler_dll:
-            self.window.ensure_artifact_version(optiscaler.LATEST_URL, self.game.id, "optiscaler")
+            self.window.ensure_artifact_version(install.optiscaler_url or optiscaler.LATEST_URL, self.game.id,
+                                                "optiscaler")
         limiter_url = self.limiter_url()
         if limiter_url:
             self.window.ensure_artifact_version(limiter_url, self.game.id, "limiter")
@@ -560,7 +566,7 @@ class GamePage(Gtk.Box):
         callout = callout_text(self.warning, self.rules, bool(self.renodx.mod), bool(self.luma.mod))
         self.callout.set_visible(bool(callout))
         self.callout_label.set_label(callout or "")
-        self.play_button.set_visible(bool(launch_uri(self.game)))
+        self.play_button.set_visible(can_launch(self.game))
         self.play_button.set_sensitive(not self.safe_active)
         self.actions.lookup_action("open-prefix").set_enabled(bool(self.game.prefix))
         install = self.install
@@ -708,6 +714,7 @@ class GamePage(Gtk.Box):
         optiscaler_target = self._optiscaler_target(component) if component.startswith("optiscaler") else None
         reshade_joins = bool(optiscaler_target and self.optiscaler_row.notes.get(optiscaler_target) == "reshade")
         dlss_inputs = self.optiscaler_row.dlss_inputs()
+        nightly = self.optiscaler_row.nightly()
         label = f"ReShade and {name}" if needs_reshade else name
         reframework_first = needs_reframework_first(game, install, component)
         if reframework_first:
@@ -729,7 +736,8 @@ class GamePage(Gtk.Box):
             if asi_target:
                 return install_asi(self.services, self.state, game, asi_target, allow_backup)
             if optiscaler_target:
-                return install_optiscaler(self.services, self.state, game, optiscaler_target, dlss_inputs, allow_backup)
+                return install_optiscaler(self.services, self.state, game, optiscaler_target, dlss_inputs, allow_backup,
+                                          nightly=nightly)
             if component == "reshade":
                 return self._install_reshade(game, proxy, channel, allow_backup)
             if limiter:
@@ -758,7 +766,7 @@ class GamePage(Gtk.Box):
                 if self.services.launchers.backend(game):
                     try:
                         self.services.launchers.apply(game, launch_dlls(self.install, "d3d9.dll"), ("-insecure",),
-                                                      self.launch_group.hdr_enabled())
+                                                      self.launch_group.hdr_enabled(), self.launch_group.extra_env())
                     except Exception as error:  # noqa: BLE001
                         note = f"Add-on installed, but launch options need attention: {error}"
                 else:
@@ -831,11 +839,12 @@ class GamePage(Gtk.Box):
         launchers = self.services.launchers
         proxy, arguments = self.desired_launch()
         hdr = self.launch_group.hdr_enabled()
+        env = self.launch_group.extra_env()
         name = launchers.display_name(game)
 
         def apply() -> None:
             try:
-                launchers.apply(game, proxy, arguments, hdr)
+                launchers.apply(game, proxy, arguments, hdr, env)
             except LaunchOptionError as error:
                 self.window.error(str(error))
                 return
@@ -947,7 +956,7 @@ class GamePage(Gtk.Box):
             try:
                 if component == "renodx":
                     self.services.launchers.apply(game, launch_dlls(self.install, "d3d9.dll"), (),
-                                                  self.launch_group.hdr_enabled())
+                                                  self.launch_group.hdr_enabled(), self.launch_group.extra_env())
                 else:
                     self.services.launchers.remove(game)
             except Exception as error:  # noqa: BLE001
@@ -959,9 +968,9 @@ class GamePage(Gtk.Box):
 
     # -- Launch -----------------------------------------------------------------
     def play(self) -> None:
-        if self.game and (uri := launch_uri(self.game)):
+        if self.game and can_launch(self.game):
             try:
-                Gio.AppInfo.launch_default_for_uri(uri, None)
+                self.window.start_game(self.game)
             except GLib.Error as error:
                 self.window.error(f"Could not start the game: {error.message}")
 

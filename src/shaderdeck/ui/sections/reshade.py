@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from gi.repository import Adw, Gtk
 
+from ... import asi_loader
 from ...discovery import executable_labels
 from ...models import Game
 from ...status import reshade_view, rule_notes
@@ -143,7 +144,8 @@ class ReShadeRow(Adw.ExpanderRow):
         installed_proxy = page.installed_proxy()
         new_target = None
         if installed and installed_proxy and self.selected_proxy() != installed_proxy:
-            new_target = "Vulkan layer" if self.selected_proxy().startswith("vulkan") else self.selected_proxy()
+            new_target = {"vulkan-1.dll": "Vulkan layer", "reshade.asi": "ReShade.asi"}.get(
+                self.selected_proxy(), self.selected_proxy())
         view = reshade_view(
             game, install, page.health, self.selected_channel(), page.state.latest_reshade,
             page.state.latest_nightly, page.target_label(), new_target,
@@ -172,7 +174,15 @@ class ReShadeRow(Adw.ExpanderRow):
             else:
                 reason = page.exe_hint or "The only Windows executable in the game folder"
             self.exe_info.set_subtitle(f"{executable_path(game)}\n{reason}")
-        self.api_row.set_subtitle(page.api_hint or "Choose the API the game renders with")
+        needs_loader = self.selected_proxy() == asi_loader.RESHADE_ASI and not (install and install.asi_dll)
+        if needs_loader:
+            self.api_row.set_subtitle("Needs the ASI Loader: install it under Other Tools first")
+            self.action.set_sensitive(False)
+        elif self.selected_proxy() == asi_loader.RESHADE_ASI:
+            self.api_row.set_subtitle("ReShade hooks the game's API itself and leaves dxgi.dll and the other "
+                                      "DLL names free for other mods")
+        else:
+            self.api_row.set_subtitle(page.api_hint or "Choose the API the game renders with")
         if game.executable:
             try:
                 self.exe_row.set_tooltip_text(str(game.executable.relative_to(game.install_dir)))

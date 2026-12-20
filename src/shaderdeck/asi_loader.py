@@ -34,6 +34,9 @@ RESERVED = {
     "Cyberpunk 2077": {"version.dll": "Cyber Engine Tweaks", "winmm.dll": "RED4ext"},
 }
 PLUGIN_FOLDERS = ("", "scripts", "plugins", "update")
+# ReShade loaded as a plugin instead of as a system DLL: it then hooks every graphics API itself, and
+# leaves dxgi.dll and the other names free for other mods. Lower case, like ShaderDeck's proxy names.
+RESHADE_ASI = "reshade.asi"
 COMPONENT_NAMES = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "the frame limiter",
                    "reframework": "REFramework", "optiscaler": "OptiScaler", "asi": "the ASI Loader"}
 

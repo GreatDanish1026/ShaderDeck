@@ -121,3 +121,24 @@ class InstallTests(unittest.TestCase):
         self.installer.remove_component("g", "reshade")
         self.assertTrue((self.game_dir / "version.dll").exists())
         self.assertEqual(self.store.get("g").asi_dll, "version.dll")
+
+    def test_reshade_as_an_asi_plugin(self):
+        from shaderdeck.updates import installed_reshade_target, launch_dlls
+        reshade = self.root / "ReShade64.dll"
+        reshade.write_bytes(b"MZ reshade")
+        with self.assertRaises(InstallError):  # needs the loader first
+            self.installer.install_reshade_dll(self.game, reshade, "reshade.asi", "6.9.1", "stable", "6.9.1")
+        self.install("version.dll")
+        install = self.installer.install_reshade_dll(self.game, reshade, "reshade.asi", "6.9.1", "stable", "6.9.1")
+        self.assertEqual((self.game_dir / "reshade.asi").read_bytes(), b"MZ reshade")
+        self.assertTrue((self.game_dir / "ReShade.ini").is_file())
+        self.assertEqual(installed_reshade_target(install)[0], "reshade.asi")
+        self.assertEqual(launch_dlls(install, "reshade.asi"), "version.dll")  # only the loader's DLL
+        with self.assertRaises(InstallError):
+            self.installer.remove_component("g", "asi")  # it loads ReShade
+        # Switching to a DLL name moves ReShade out of the plugin.
+        self.installer.install_reshade_dll(self.game, reshade, "dxgi.dll", "6.9.1", "stable", "6.9.1")
+        self.assertFalse((self.game_dir / "reshade.asi").exists())
+        self.installer.remove_component("g", "asi")
+        self.installer.remove_component("g", "reshade")
+        self.assertEqual(sorted(path.name for path in self.game_dir.iterdir()), ["game.exe", "reshade-shaders"])

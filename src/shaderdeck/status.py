@@ -177,7 +177,12 @@ def dll_list(proxy: str) -> str:
 def launch_view(
     game: Game, status: LaunchStatus, launcher: str,
     desired_proxy: str, desired_arguments: tuple[str, ...], hdr: bool,
+    env: dict[str, str] | None = None,
 ) -> ComponentView:
+    """env: extra variables the switches ask for (upscalers.env_for)."""
+    from .upscalers import describe
+
+    env = env or {}
     if game.native_linux and not game.executable:
         return ComponentView(
             "Native Linux", NEUTRAL, "This build runs without Proton, so there are no launch options to set.",
@@ -209,14 +214,26 @@ def launch_view(
             ),
             "Re-apply", True, removable=True,
         )
-    vac = " Also adds -insecure, which Source add-ons need. It turns off VAC, so stay off online servers." if desired_arguments else ""
+    extra = " Also adds -insecure, which Source add-ons need. It turns off VAC, so stay off online servers." if desired_arguments else ""
+    if game.store.casefold() == "bottles" and game.bottle:
+        # Bottles keeps overrides and variables per bottle, not per program.
+        extra += f" Bottles applies these to every program in the “{game.bottle}” bottle."
     hdr_text = "HDR output on" if hdr else "HDR output off"
+    if env:
+        hdr_text += f" · {describe(env)}"
     if state == "configured":
         record = status.record
         if record and record.proxy != desired_proxy:
             reason = f"Mods were added or removed. Update so the game loads {dlls}."
         elif record and getattr(record, "hdr", True) != hdr:
             reason = f"Update to turn HDR output {'on' if hdr else 'off'}."
+        elif record and dict(getattr(record, "env", None) or {}) != env:
+            before = dict(getattr(record, "env", None) or {})
+            added = describe({key: value for key, value in env.items() if before.get(key) != value})
+            removed = describe({key: value for key, value in before.items() if key not in env})
+            reason = "Update to " + " and ".join(
+                part for part in (f"turn on the {added}" if added else "", f"turn off the {removed}" if removed else "") if part
+            ) + "."
         elif record and tuple(record.arguments) != desired_arguments:
             reason = "Update to " + ("add -insecure for the Source add-on." if desired_arguments else "remove -insecure.")
         elif record and getattr(record, "version", 2) < 2:
@@ -226,13 +243,14 @@ def launch_view(
         if reason:
             return ComponentView("Update needed", ACCENT, reason, "Update", True, removable=True)
         return ComponentView(
-            "Configured", SUCCESS, f"The game loads {dlls} from its folder · {hdr_text}.{vac}",
+            "Configured", SUCCESS, f"The game loads {dlls} from its folder · {hdr_text}.{extra}",
             None, False, removable=True,
         )
     return ComponentView(
         "Not configured", ACCENT if game.is_ready else NEUTRAL,
         f"Makes the game load {dlls} from its folder instead of Proton's own copy"
-        f"{', and turns on HDR output' if hdr else ''}. Your other {launcher} options stay.{vac}",
+        f"{', and turns on HDR output' if hdr else ''}{f' and the {describe(env)}' if env else ''}."
+        f" Your other {launcher} options stay.{extra}",
         "Configure", game.is_ready,
     )
 
@@ -434,8 +452,10 @@ def asi_name_action(install: GameInstall | None, selected: str | None) -> str | 
 # -- OptiScaler -------------------------------------------------------------------------------
 def optiscaler_view(
     game: Game, install: GameInstall | None, health: InstallHealth | None, latest_release: str | None,
+    nightly: bool = False,
 ) -> ComponentView:
-    from .optiscaler import SUMMARY
+    """nightly: the "Build" picker shows Nightly."""
+    from .optiscaler import NIGHTLY_URL, SUMMARY
 
     if install and install.optiscaler_dll:
         name = install.optiscaler_name or "OptiScaler"
@@ -444,10 +464,13 @@ def optiscaler_view(
         detail = f"{name} · {install.optiscaler_dll}"
         if install.optiscaler_reshade and install.reshade_version:
             detail += " · loads ReShade"
+        if (install.optiscaler_url == NIGHTLY_URL) != nightly:
+            return ComponentView(f"Switch to {'Nightly' if nightly else 'Stable'}", ACCENT, detail,
+                                 "Switch build", game.is_ready, removable=True)
         if artifact_update_available(install, "optiscaler", install.optiscaler_url, latest_release):
             return ComponentView("New release", ACCENT, detail, "Update", game.is_ready, removable=True)
         return ComponentView("Installed", SUCCESS, detail, None, False, removable=True)
-    return ComponentView("Optional", NEUTRAL, SUMMARY, "Install", game.is_ready)
+    return ComponentView("Optional", NEUTRAL, SUMMARY, "Install Nightly" if nightly else "Install", game.is_ready)
 
 
 def optiscaler_name_note(note: str) -> str:
@@ -456,6 +479,7 @@ def optiscaler_name_note(note: str) -> str:
         "recommended": "Recommended for this game",
         "installed": "Installed under this name",
         "reshade": "ReShade uses this name: it moves to ReShade64.dll and loads through OptiScaler",
+        "asi": "Loaded by the ASI Loader, so OptiScaler takes no DLL name",
     }.get(note, "If OptiScaler doesn't load, try another name")
 
 

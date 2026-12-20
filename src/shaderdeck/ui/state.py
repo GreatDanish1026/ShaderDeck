@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from ..limiters import has_nvidia_gpu
+from ..upscalers import gpu_vendors
 from ..manifest import GameManifest, bundled_manifest
 from ..models import Game, LumaMod, RenoDxMod
 from ..reshade_channels import NightlyBuild
@@ -47,6 +48,7 @@ class AppState:
     pending_updates: list[PendingUpdate] = field(default_factory=list)
     # ReLimiter 4 is for NVIDIA GPUs; others get the final v3 release (limiters.py).
     nvidia_gpu: bool = field(default_factory=has_nvidia_gpu)
+    gpu_vendors: frozenset[str] = field(default_factory=gpu_vendors)
     update_check_running: bool = False
     _listeners: list[Callable[[str], None]] = field(default_factory=list)
 

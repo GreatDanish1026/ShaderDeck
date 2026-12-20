@@ -123,7 +123,7 @@ class Library(Gtk.Box):
 
         empty = Adw.StatusPage(
             icon_name="applications-games-symbolic", title="No Games Found",
-            description="Install a Windows game with Steam, Heroic or Lutris, or add an executable with the + button.",
+            description="Install a Windows game with Steam, Heroic, Lutris or Bottles, or add an executable with the + button.",
         )
         empty.add_css_class("compact")
         self.stack.add_named(empty, "empty")
