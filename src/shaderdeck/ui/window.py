@@ -16,7 +16,7 @@ from ..drop_imports import (
 )
 from ..installer import InstallError, is_newer_version, pe_architecture, remote_artifact_version
 from ..limiters import limiter_for
-from .. import hdr, history, neural, nexus, optiscaler, progress, reframework
+from .. import app_updates, hdr, history, neural, nexus, optiscaler, progress, reframework
 from ..downloads import downloads_dir
 from ..manifest import GameManifest
 from ..models import Game, LumaMod, RenoDxMod
@@ -32,7 +32,7 @@ from .game_page import (
 from .library import Library
 from .mod_browser import ModBrowser
 from .state import CACHE_SECONDS, AppState, PendingUpdate
-from .widgets import button, confirm, message, open_file, run_in_background
+from .widgets import button, confirm, message, open_file, open_uri, run_in_background
 
 
 class ShaderDeckWindow(Adw.ApplicationWindow):
@@ -54,6 +54,61 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         run_in_background(self.services.manifests.fetch, self._manifest_loaded)
         run_in_background(self.services.rules.fetch, self._rules_loaded)
         self._resume_safe_session()
+        self.check_app_update()
+
+    # -- ShaderDeck's own updates -----------------------------------------------------
+    def check_app_update(self, force: bool = False, then=None) -> None:
+        """Once a day at startup (and from Preferences): a banner when a newer ShaderDeck is out.
+
+        then(result): the release, None when up to date, or the exception when GitHub couldn't be reached."""
+        settings = self.services.settings
+        if not force and not settings.check_app_updates:
+            return
+
+        def work() -> object:
+            # install_kind runs a host command: here in the background, never on the main thread.
+            if app_updates.install_kind() == app_updates.FLATHUB:
+                return None
+            return self.services.app_updates.check(force=force)
+
+        def done(value: object) -> None:
+            release: app_updates.AppRelease | None = value  # type: ignore[assignment]
+            self.app_release = release
+            # A skipped version stays hidden, Check Now included (its toast still mentions it).
+            skipped = release is not None and release.version == settings.skipped_app_version
+            self.app_banner.set_title(f"ShaderDeck {release.version} is available" if release else "")
+            self.app_banner.set_revealed(bool(release) and not skipped)
+            if then:
+                then(release)
+
+        run_in_background(work, done, lambda error: then(error) if then else None)
+
+    def show_app_update(self) -> None:
+        release = self.app_release
+        if not release:
+            return
+        # Known by now (the check that found the release asked in the background), so this doesn't block.
+        body = (release.notes + "\n\n" if release.notes else "") + app_updates.how_to_update(app_updates.install_kind())
+        dialog = Adw.AlertDialog(heading=f"ShaderDeck {release.version}",
+                                 body=f"You have version {__version__}.\n\n{body}")
+        dialog.add_response("skip", "Skip This Version")
+        dialog.add_response("later", "Later")
+        dialog.add_response("open", "Open Release Page")
+        dialog.set_response_appearance("open", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("open")
+        dialog.set_close_response("later")
+
+        def respond(alert: Adw.AlertDialog, result: Gio.AsyncResult) -> None:
+            response = alert.choose_finish(result)
+            if response == "open":
+                open_uri(release.page)
+            elif response == "skip":
+                self.services.settings.skipped_app_version = release.version
+                self.app_banner.set_revealed(False)
+            elif response == "later":
+                self.app_banner.set_revealed(False)  # back at the next start
+
+        dialog.choose(self, None, respond)
 
     # -- Layout -------------------------------------------------------------------
     def _build(self) -> None:
@@ -101,6 +156,10 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         self.safe_banner = Adw.Banner(use_markup=False, button_label="Restore Mods")
         self.safe_banner.connect("button-clicked", lambda *_: self.restore_safe_mode())
         content.add_top_bar(self.safe_banner)
+        self.app_banner = Adw.Banner(use_markup=False, button_label="Details")
+        self.app_banner.connect("button-clicked", lambda *_: self.show_app_update())
+        content.add_top_bar(self.app_banner)
+        self.app_release: app_updates.AppRelease | None = None
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         empty = Adw.StatusPage(

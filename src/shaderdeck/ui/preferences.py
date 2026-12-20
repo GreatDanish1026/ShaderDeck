@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from gi.repository import Adw, Gtk
 
-from .. import hdr, net, nexus
+from .. import __version__, app_updates, hdr, net, nexus
 from .widgets import button, open_uri, run_in_background
 
 if TYPE_CHECKING:
@@ -15,6 +15,9 @@ if TYPE_CHECKING:
 
 # Fine-grained tokens default to read-only access to public repositories: exactly what's needed.
 NEW_TOKEN_URL = "https://github.com/settings/personal-access-tokens/new"
+
+
+APP_UPDATE_TEXT = "Once a day, ShaderDeck looks for a newer version of itself and shows a banner. It never installs one itself."
 
 
 class PreferencesDialog(Adw.PreferencesDialog):
@@ -33,6 +36,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
                           "can undo its last update.")
         auto.connect("notify::active", lambda row, _pspec: setattr(self.settings, "auto_update", row.get_active()))
         updates.add(auto)
+        updates.add(self._app_update_row())
         page.add(updates)
         group = Adw.PreferencesGroup(
             title="GitHub Access",
@@ -69,6 +73,43 @@ class PreferencesDialog(Adw.PreferencesDialog):
         self._show_nexus()
 
     # -- HDR -------------------------------------------------------------------
+    def _app_update_row(self) -> Adw.SwitchRow:
+        row = Adw.SwitchRow(use_markup=False, active=self.settings.check_app_updates)
+        row.set_title("Check for ShaderDeck updates")
+        row.set_subtitle(f"{APP_UPDATE_TEXT} This is version {__version__}.")
+        row.connect("notify::active", lambda switch, _pspec: setattr(self.settings, "check_app_updates",
+                                                                     switch.get_active()))
+        check = button("Check Now", lambda: self._check_app_now(row, check), flat=True)
+        check.set_valign(Gtk.Align.CENTER)
+        check.set_sensitive(False)  # until we know this isn't a Flathub install (no check there)
+        row.add_suffix(check)
+
+        def kind_found(kind: object) -> None:
+            check.set_sensitive(kind != app_updates.FLATHUB)
+            if kind == app_updates.FLATHUB:
+                # The software center updates Flathub installs; a second notice would only nag.
+                row.set_sensitive(False)
+                row.set_subtitle(f"Your software center keeps ShaderDeck up to date. This is version {__version__}.")
+
+        run_in_background(app_updates.install_kind, kind_found, lambda _error: None)
+        return row
+
+    def _check_app_now(self, row: Adw.SwitchRow, check: Gtk.Button) -> None:
+        check.set_sensitive(False)
+
+        def finished(release: object) -> None:
+            check.set_sensitive(True)
+            if isinstance(release, BaseException):
+                self.add_toast(Adw.Toast(title="Couldn't reach GitHub to check for updates", timeout=4))
+            elif release:
+                version = release.version  # type: ignore[attr-defined]
+                skipped = " You chose to skip it." if version == self.settings.skipped_app_version else ""
+                self.add_toast(Adw.Toast(title=f"ShaderDeck {version} is available.{skipped}", timeout=4))
+            else:
+                self.add_toast(Adw.Toast(title=f"ShaderDeck {__version__} is the newest version", timeout=4))
+
+        self.window.check_app_update(force=True, then=finished)
+
     def _hdr_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(
             title="HDR",

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .anticheat import VacService
+from .app_updates import AppUpdateService
 from .artwork import ArtworkService
 from .backups import BackupService
 from .catalog import CatalogService
@@ -52,6 +53,7 @@ class Services:
         self.history = History(self.data / "history.json", self._component_name)
         self.store.observer = self.history.observe
         self.rollback = RollbackService(self.data / "rollback", self.installer, self.backups)
+        self.app_updates = AppUpdateService(self.cache)
 
     def _component_name(self, key: str) -> str:
         """"shaders:sweetfx" -> "SweetFX", "addon:autohdr" -> "AutoHDR" (for the history)."""

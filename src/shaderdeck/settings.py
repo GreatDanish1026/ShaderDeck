@@ -102,6 +102,33 @@ class Settings:
             self.data.pop("auto_update", None)
         self.save()
 
+    @property
+    def check_app_updates(self) -> bool:
+        """Look for a newer ShaderDeck once a day (on by default; Flathub installs never check)."""
+        return self.data.get("check_app_updates") is not False
+
+    @check_app_updates.setter
+    def check_app_updates(self, value: bool) -> None:
+        if value:
+            self.data.pop("check_app_updates", None)
+        else:
+            self.data["check_app_updates"] = False
+        self.save()
+
+    @property
+    def skipped_app_version(self) -> str | None:
+        """A ShaderDeck version the user chose to skip: no banner for it (a later one shows again)."""
+        value = self.data.get("skipped_app_version")
+        return value if isinstance(value, str) else None
+
+    @skipped_app_version.setter
+    def skipped_app_version(self, value: str | None) -> None:
+        if value:
+            self.data["skipped_app_version"] = value
+        else:
+            self.data.pop("skipped_app_version", None)
+        self.save()
+
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")
