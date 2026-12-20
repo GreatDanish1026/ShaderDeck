@@ -9,12 +9,15 @@
     <name>ShaderDeck contributors</name>
   </developer>
   <description>
-    <p>ShaderDeck finds the Windows games you play through Steam, Heroic, Lutris and Bottles, and installs ReShade, RenoDX HDR add-ons, Luma and shader packs into them in one click.</p>
+    <p>ShaderDeck finds the Windows games you play through Steam, Heroic, Lutris and Bottles and sets up HDR and post-processing mods in them: ReShade, the RenoDX or Luma mod made for the game, shader packs and the launch options they need.</p>
     <ul>
-      <li>One-step HDR setup: ReShade, the matching RenoDX add-on and launch options</li>
-      <li>Steam, Heroic, Lutris and Bottles launch options, restored exactly on removal</li>
-      <li>Shader packs including HDR tools, kept up to date</li>
-      <li>File verification, repair, portable backups and launching without mods</li>
+      <li>One-step HDR setup: ReShade, the matching RenoDX add-on and launch options with one button</li>
+      <li>Per-game compatibility data from RHI: warnings, notes, install folders and RenoDX settings</li>
+      <li>27 shader packs and a ReShade add-on manager</li>
+      <li>Frame limiters, REFramework, OptiScaler and the Ultimate ASI Loader</li>
+      <li>FSR 4 and DLSS upgrades through GE-Proton launch options</li>
+      <li>Updates you choose from a list, undo for the last update and a per-game history</li>
+      <li>Checksums, backups of replaced files, repair and exact restoring of launch options</li>
     </ul>
     <p>Mods can trigger anti-cheat. Use ShaderDeck with single-player games.</p>
   </description>
@@ -24,6 +27,32 @@
   <launchable type="desktop-id">io.github.GreatDanish1026.ShaderDeck.desktop</launchable>
   <url type="homepage">https://github.com/GreatDanish1026/ShaderDeck</url>
   <url type="bugtracker">https://github.com/GreatDanish1026/ShaderDeck/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/GreatDanish1026/ShaderDeck/main/data/screenshots/1-game.png</image>
+      <caption>A game with ReShade, RenoDX and shader packs installed</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/GreatDanish1026/ShaderDeck/main/data/screenshots/2-shader-packs.png</image>
+      <caption>Shader packs grouped by kind, installed per game</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/GreatDanish1026/ShaderDeck/main/data/screenshots/3-setup.png</image>
+      <caption>One-step setup for a game without mods</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/GreatDanish1026/ShaderDeck/main/data/screenshots/4-tools.png</image>
+      <caption>Mod loaders, upscalers and launch options</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/GreatDanish1026/ShaderDeck/main/data/screenshots/5-preferences.png</image>
+      <caption>Peak brightness, updates and GitHub access in Preferences</caption>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#dcd4ec</color>
+    <color type="primary" scheme_preference="dark">#241f31</color>
+  </branding>
   <content_rating type="oars-1.1"/>
   <supports>
     <control>pointing</control>
