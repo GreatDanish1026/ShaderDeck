@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from gi.repository import Adw, Gtk
 
 from ... import neural
+from ...downloads import downloads_dir
 from ...installer import pe_architecture
 from ...status import NEURAL_INTRO, neural_view
 from ...updates import installed_proxy
@@ -22,7 +23,8 @@ class NeuralRow(Adw.ExpanderRow):
     def __init__(self, page: "GamePage"):
         super().__init__(use_markup=False, title="Neural rendering", subtitle_lines=3)
         self.page = page
-        self.model: Path | None = None   # the file the user chose, for the next install
+        self.model: Path | None = None   # the file the user chose (or found in Downloads), for the next install
+        self.model_found = False         # self.model was picked up from the Downloads folder
         self.model_kind: str | None = None
         self._model_game: str | None = None
         self.badge = Badge()
@@ -71,7 +73,10 @@ class NeuralRow(Adw.ExpanderRow):
             self.page.window.error(f"{path.name} isn't NVIDIA's neural rendering model. It is a large file named "
                                    f"{neural.MODEL}.")
             return
-        self.model, self.model_kind = path, None
+        self._use_model(path, found=False)
+
+    def _use_model(self, path: Path, found: bool) -> None:
+        self.model, self.model_kind, self.model_found = path, None, found
         self.refresh()
         game_id = self._model_game
 
@@ -95,17 +100,27 @@ class NeuralRow(Adw.ExpanderRow):
             return None
         return path
 
+    def _look_in_downloads(self) -> None:
+        """Before the first install in a game, use a model already in the Downloads folder."""
+        install = self.page.install
+        if self.model or (install and install.neural_name) or self.game_model():
+            return
+        found = neural.downloaded_model(downloads_dir())
+        if found:
+            self._use_model(found, found=True)
+
     def _model_text(self, install_kind: str | None) -> str:
         if self.model:
+            where = "Found in your Downloads folder: " if self.model_found else ""
             if self.model_kind is None:
-                return f"{self.model} · checking…"
-            return f"{self.model} · {neural.model_text(self.model_kind)}"
+                return f"{where}{self.model} · checking…"
+            return f"{where}{self.model} · {neural.model_text(self.model_kind)}"
         if self.game_model():
             return neural.model_text(neural.MODEL_GAME)
         if install_kind:
             return neural.model_text(install_kind) + ". Choose another file to replace it."
-        return ("ShaderDeck can't download it: NVIDIA doesn't publish it for redistribution. Choose a copy you "
-                "already have. The add-on was tested with one build; others can crash the game after a while.")
+        return ("ShaderDeck can't download it: NVIDIA doesn't publish it for redistribution. Put a copy in your "
+                "Downloads folder, or choose one elsewhere. The add-on was tested with one build; others can crash the game after a while.")
 
     # -- refresh ------------------------------------------------------------------------------
     def blockers(self) -> list[str]:
@@ -130,6 +145,7 @@ class NeuralRow(Adw.ExpanderRow):
         if self._model_game != game.id:
             self._model_game = game.id
             self.model = self.model_kind = None
+            self.model_found = False
         install = page.install
         installed = bool(install and install.neural_name)
         blockers = [] if installed else self.blockers()
@@ -148,6 +164,10 @@ class NeuralRow(Adw.ExpanderRow):
             self.action.set_visible(False)
             return
         self.badge.set_visible(True)
+        if not blockers and not self.model:
+            self._look_in_downloads()
+            if self.model:
+                return  # _use_model refreshed the row
         ready = bool(self.model or self.game_model())
         latest = page.state.artifact_versions.get(neural.RELEASE_URL)
         view = page.gate(neural_view(game, install, page.health, blockers, ready, latest,
@@ -160,4 +180,5 @@ class NeuralRow(Adw.ExpanderRow):
         self.model_row.set_subtitle(self._model_text(install.neural_model if installed and install else None))
         self.model_button.set_sensitive(not page.busy and not blockers)
         self.model_button.set_visible(self.game_model() is None)
+        self.model_button.set_label("Choose Another File…" if self.model else "Choose File…")
         self.remove_row.set_visible(installed)
