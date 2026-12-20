@@ -108,6 +108,23 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - Backups cover every component (`backups.METADATA_FIELDS`; older backups leave newer fields alone) and
   re-register the Vulkan layer on restore. RenoDX's "Game settings" row has Reset
   (`Installer.reset_renodx_settings`: overwrites the plan's keys, for pre-rules installs).
+- Update UX (Tier 2 item 11, 2026-12-20):
+  - `history.py`: per-game log (`data/history.json`, 100 events a game) built by diffing the install record
+    on every `InstallStore.save/remove` (`store.observer` = `History.observe`), so every code path is covered.
+    Saves within 15 s for one component merge (installed+updated = installed; installed+removed = nothing).
+    A release id going from None to a value (update-check baseline) isn't an update. `history.cause(label)`
+    (thread-local) tags events ("Update All", "Automatic update", "Undo update"). Files › History opens
+    `HistoryDialog` (maintenance.py).
+  - `rollback.py`: before Update All touches a game, `RollbackService.snapshot` exports it with the backup
+    format to `data/rollback/<game>.zip`; `seal` records the changed components and a fingerprint of the
+    record. Files › "Undo last update" only while the record still matches (later changes hide it). Undo
+    removes the updated components' files not in the snapshot, then `backups.restore(keep_settings=True)`
+    (existing .ini/.toml stay as they are now). This is the general form of RHI's pulled-release rollback.
+    Updates from a component's own Update button on the game page are NOT snapshotted (only Update All).
+  - `ui/updates_dialog.py`: Update All lists updates per game with `status.update_detail` ("6.4.0 → 6.5.1")
+    and a checkbox each; unticked ones stay pending. "Install updates automatically" (`settings.auto_update`,
+    off by default; also in the dialog): after the startup check, `window._update_automatically` runs
+    everything except games whose exe is running (`game_process_running`).
 - `nexus.py` (Tier 2 item 9, 2026-12-20): Nexus Mods with a personal API key (`settings.nexus_api_key`,
   `nexus_account` = (name, premium) from `users/validate.json`; Preferences › Nexus Mods). No SSO: it needs an
   app registered with Nexus (RHI's slug is RHI's own). `NexusClient` sends `apikey` + `Application-Name`;

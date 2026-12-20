@@ -3,10 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from gi.repository import Adw
+import time
+
+from gi.repository import Adw, GLib, Gtk
 
 from ...backups import BackupSummary
-from ...status import health_view
+from ...history import Event, relative_time
+from ...status import health_view, rollback_text
 from ..widgets import Badge, button, confirm, open_file, run_in_background, save_file
 
 if TYPE_CHECKING:
@@ -38,6 +41,19 @@ class MaintenanceGroup(Adw.PreferencesGroup):
         self.backup_row.add_suffix(self.restore_button)
         self.add(self.backup_row)
 
+        # Shown after Update All changed this game, until something else changes it.
+        self.undo_row = Adw.ActionRow(use_markup=False, subtitle_lines=3)
+        self.undo_row.set_title("Undo last update")
+        self.undo_button = button("Undo Update", self.confirm_undo)
+        self.undo_row.add_suffix(self.undo_button)
+        self.add(self.undo_row)
+
+        self.history_row = Adw.ActionRow(use_markup=False, subtitle_lines=2, activatable=True)
+        self.history_row.set_title("History")
+        self.history_row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+        self.history_row.connect("activated", lambda *_: self.show_history())
+        self.add(self.history_row)
+
     def refresh(self) -> None:
         page = self.page
         game = page.game
@@ -61,6 +77,16 @@ class MaintenanceGroup(Adw.PreferencesGroup):
         ready = game.is_ready and not page.safe_active and not page.busy
         self.export_button.set_sensitive(bool(ready and install and install.files and healthy))
         self.restore_button.set_sensitive(ready)
+        rollback = page.services.rollback.available(game.id)
+        self.undo_row.set_visible(rollback is not None)
+        if rollback:
+            self.undo_row.set_subtitle(rollback_text(rollback.labels, rollback.when))
+            self.undo_button.set_sensitive(ready)
+        events = page.services.history.events(game.id)
+        self.history_row.set_visible(bool(events))
+        if events:
+            latest = events[0]
+            self.history_row.set_subtitle(f"{latest.component} {latest.action} · {relative_time(latest.time)}")
         if install and install.files and page.health and not healthy:
             self.backup_row.set_subtitle("Repair the installed files before exporting. Restoring still works.")
         else:
@@ -133,3 +159,83 @@ class MaintenanceGroup(Adw.PreferencesGroup):
             run_in_background(lambda: page.services.backups.restore(game, source), done, failed)
 
         confirm(page.window, f"Restore {summary.files} files?", body, "Restore", restore)
+
+    # -- Undo and history --------------------------------------------------------
+    def confirm_undo(self) -> None:
+        page = self.page
+        game = page.game
+        rollback = page.services.rollback.available(game.id) if game else None
+        if not game or not rollback:
+            return
+
+        def undo() -> None:
+            page.set_busy(True, "Undoing the update…")
+
+            def done(_value: object) -> None:
+                page.set_busy(False)
+                page.after_change()
+                page.window.toast("Update undone")
+
+            def failed(error: BaseException) -> None:
+                page.set_busy(False)
+                page.after_change()
+                page.window.error(str(error))
+
+            def work() -> None:
+                from ...history import cause
+
+                with cause("Undo update"):
+                    page.services.rollback.undo(game)
+
+            run_in_background(work, done, failed)
+
+        confirm(page.window, "Undo the last update?",
+                rollback_text(rollback.labels, rollback.when) + ". Settings you changed since stay as they are.",
+                "Undo Update", undo)
+
+    def show_history(self) -> None:
+        page = self.page
+        if page.game:
+            HistoryDialog(page.game.name, page.services.history.events(page.game.id)).present(page.window)
+
+
+class HistoryDialog(Adw.Dialog):
+    """What ShaderDeck changed in one game, newest first, grouped by day."""
+
+    def __init__(self, game_name: str, events: list[Event]):
+        super().__init__(title="History", content_width=520, content_height=560)
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(Adw.HeaderBar())
+        page = Adw.PreferencesPage(description=f"What ShaderDeck changed in {GLib.markup_escape_text(game_name)}")
+        group: Adw.PreferencesGroup | None = None
+        day = None
+        for event in events:
+            label = self._day(event.time)
+            if label != day or group is None:
+                day = label
+                group = Adw.PreferencesGroup(title=label)
+                page.add(group)
+            row = Adw.ActionRow(use_markup=False, subtitle_lines=3)
+            row.set_title(f"{event.component} {event.action}")
+            details = [part for part in (event.detail, event.cause) if part]
+            row.set_subtitle(" · ".join(details))
+            clock = Gtk.Label(label=time.strftime("%H:%M", time.localtime(event.time)), valign=Gtk.Align.CENTER)
+            clock.add_css_class("dim-label")
+            clock.add_css_class("numeric")
+            row.add_suffix(clock)
+            icon = {"installed": "list-add-symbolic", "updated": "view-refresh-symbolic",
+                    "removed": "user-trash-symbolic"}.get(event.action, "document-edit-symbolic")
+            row.add_prefix(Gtk.Image.new_from_icon_name(icon))
+            group.add(row)
+        toolbar.set_content(page)
+        self.set_child(toolbar)
+
+    @staticmethod
+    def _day(when: float) -> str:
+        today = time.localtime()
+        moment = time.localtime(when)
+        if moment[:3] == today[:3]:
+            return "Today"
+        if moment[:3] == time.localtime(time.time() - 86400)[:3]:
+            return "Yesterday"
+        return time.strftime("%-d %B %Y", moment)

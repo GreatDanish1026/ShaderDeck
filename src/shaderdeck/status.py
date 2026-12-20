@@ -608,3 +608,37 @@ def leftovers_text(names: list[str]) -> str:
     if len(names) == 1:
         return f" {names[0]} changed after it was installed, so it stays in the game folder."
     return f" {_names(names)} changed after they were installed, so they stay in the game folder."
+
+
+def update_detail(component: str, available: str, install: GameInstall | None) -> str:
+    """What an update changes, for the Update All list: "6.4.0 → 6.5.1", "ReLimiter v4.1.16 → v4.1.17"…"""
+    from .history import readable_version
+
+    if not install:
+        return "New release"
+    if component == "reshade":
+        if install.reshade_channel == "nightly":
+            return "Newer Nightly build"
+        return f"{install.reshade_version} → {available}" if install.reshade_version else available
+    if component.startswith("shaders:"):
+        current = install.shader_packs.get(component.removeprefix("shaders:"), "")
+        return f"Newer revision ({current[:7]} → {available[:7]})" if current else "Newer revision"
+    new = readable_version(available)
+    if component.startswith("addon:"):
+        return f"New release ({new})" if new else "New release"
+    name = getattr(install, f"{component}_name", None)
+    if new and name:
+        return f"{name} → {new}"
+    if name:
+        return f"New release of {name}"
+    return f"New release ({new})" if new else "New release"
+
+
+def rollback_text(labels: tuple[str, ...] | list[str], when: float, now: float | None = None) -> str:
+    """Subtitle of the Undo row: what comes back, and from when."""
+    from .history import relative_time
+
+    names = list(dict.fromkeys(labels))
+    joined = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return (f"Puts {joined} back as {'it was' if len(names) == 1 else 'they were'} before the update "
+            f"({relative_time(when, now)})")

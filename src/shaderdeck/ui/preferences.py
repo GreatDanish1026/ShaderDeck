@@ -26,6 +26,14 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
         page = Adw.PreferencesPage(title="General", icon_name="preferences-system-symbolic")
         page.add(self._hdr_group())
+        updates = Adw.PreferencesGroup(title="Updates")
+        auto = Adw.SwitchRow(use_markup=False, active=self.settings.auto_update)
+        auto.set_title("Install updates automatically")
+        auto.set_subtitle("When ShaderDeck starts, except in games that are running. Each game's Files section "
+                          "can undo its last update.")
+        auto.connect("notify::active", lambda row, _pspec: setattr(self.settings, "auto_update", row.get_active()))
+        updates.add(auto)
+        page.add(updates)
         group = Adw.PreferencesGroup(
             title="GitHub Access",
             description=(

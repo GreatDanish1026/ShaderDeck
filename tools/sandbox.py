@@ -94,6 +94,13 @@ Sandbox DX11 Game, after ReShade
   [ ] ReShade add-ons: installing REST, then a REST fork, shows "Switch" and replaces it.
       Sandbox 32-bit Game: 64-bit-only add-ons show a disabled "64-bit only" button.
 
+Updates (Sandbox DX11 Game)
+  [ ] Files › History lists what ShaderDeck installed, with "Update All" where that applies.
+  [ ] Files › Undo last update (shown after an update): Undo Update puts the previous files back
+      and the row disappears; changing anything else in the game first also hides it.
+  [ ] Update All (when updates are listed): each game has its own group with installed → new
+      versions; unticking one leaves it in the banner afterwards.
+
 Elsewhere
   [ ] Preferences (Ctrl+,): adding and removing a GitHub token.
   [ ] Preferences › Nexus Mods: a wrong key is refused; a real one shows your account and

@@ -16,7 +16,7 @@ from ..drop_imports import (
 )
 from ..installer import InstallError, is_newer_version, pe_architecture, remote_artifact_version
 from ..limiters import limiter_for
-from .. import hdr, nexus, optiscaler, progress, reframework
+from .. import hdr, history, nexus, optiscaler, progress, reframework
 from ..downloads import downloads_dir
 from ..manifest import GameManifest
 from ..models import Game, LumaMod, RenoDxMod
@@ -593,6 +593,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                 else:
                     extra = f" ({len(notes)} could not be checked)" if notes else ""
                     self.toast(f"Everything is up to date{extra}")
+            elif updates and self.services.settings.auto_update and not self.services.safe_mode.active():
+                self._update_automatically(list(updates))
 
         def failed(error: BaseException) -> None:
             self.state.update_check_running = False
@@ -600,6 +602,11 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                 self.error(str(error))
 
         run_in_background(work, done, failed)
+
+    def _update_name(self, update: PendingUpdate) -> str:
+        if update.component.startswith(("shaders:", "addon:")):
+            return self.services._component_name(update.component)
+        return update.label
 
     def _refresh_update_banner(self) -> None:
         updates = self.state.pending_updates
@@ -614,24 +621,50 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         if not updates:
             self.check_updates(interactive=True)
             return
-        lines = [f"• {update.game.name}: {update.label}" for update in updates[:10]]
-        if len(updates) > 10:
-            lines.append(f"• and {len(updates) - 10} more")
-        confirm(self, f"Install {len(updates)} update{'s' if len(updates) != 1 else ''}?",
-                "\n".join(lines), "Update All", lambda: self._run_updates(updates))
+        from .updates_dialog import UpdatesDialog
 
-    def _run_updates(self, updates: list[PendingUpdate]) -> None:
+        UpdatesDialog(self, updates, self._run_updates).present(self)
+
+    def _update_automatically(self, updates: list[PendingUpdate]) -> None:
+        """Settings › automatic updates: everything the startup check found, except in running games."""
+        running: set[str] = set()
+        for update in updates:
+            executable = update.game.executable
+            if update.game.id not in running and executable and game_process_running(executable):
+                running.add(update.game.id)
+        wanted = [update for update in updates if update.game.id not in running]
+        if wanted:
+            self._run_updates(wanted, automatic=True)
+
+    def _run_updates(self, updates: list[PendingUpdate], automatic: bool = False) -> None:
         self.update_banner.set_revealed(False)
         self.set_busy(True, f"Updating {len(updates)} component{'s' if len(updates) != 1 else ''}…")
         services, state = self.services, self.state
+        # One game at a time: snapshot it first, so its Files section can undo the whole update.
+        order = list(dict.fromkeys(update.game.id for update in updates))
+        updates = sorted(updates, key=lambda update: order.index(update.game.id))
+        cause = "Automatic update" if automatic else "Update All"
 
         def work() -> object:
             completed, failures = [], []
+            current_game: str | None = None
+            changed: list[PendingUpdate] = []
+
+            def seal() -> None:
+                if current_game is not None:
+                    game = next(update.game for update in updates if update.game.id == current_game)
+                    services.rollback.seal(game, [update.component for update in changed],
+                                           [self._update_name(update) for update in changed])
+
             for number, update in enumerate(updates, start=1):
+                if update.game.id != current_game:
+                    seal()
+                    current_game, changed = update.game.id, []
+                    services.rollback.snapshot(update.game)
                 step = self.progress_reporter(f"{number} of {len(updates)} · " if len(updates) > 1 else "")
                 step(f"Updating {update.label} for {update.game.name}…")
                 try:
-                    with progress.reporting(step):
+                    with progress.reporting(step), history.cause(cause):
                         install = services.store.get(update.game.id)
                         if not install:
                             raise InstallError("the installation record disappeared")
@@ -662,21 +695,28 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                         else:
                             raise InstallError("the update package is unavailable")
                         completed.append(update)
+                        changed.append(update)
                 except Exception as error:  # noqa: BLE001
                     failures.append(f"{update.game.name} ({update.label}): {error}")
+            seal()
             return completed, failures
 
         def done(value: object) -> None:
             completed, failures = value  # type: ignore[misc]
             self.set_busy(False)
-            self.state.pending_updates = []
+            # Updates left out (unchecked, or a running game) stay pending.
+            self.state.pending_updates = [update for update in self.state.pending_updates
+                                          if update not in updates]
             self.state.changed("updates")
             self.page.after_change()
+            noun = f"{len(completed)} component{'s' if len(completed) != 1 else ''}"
             if failures:
                 body = "\n".join(f"• {failure}" for failure in failures[:8])
                 message(self, f"Updated {len(completed)}, {len(failures)} failed", body)
+            elif automatic:
+                self.toast(f"Updated {noun} automatically. A game's Files section can undo it.")
             else:
-                self.toast(f"Updated {len(completed)} component{'s' if len(completed) != 1 else ''}")
+                self.toast(f"Updated {noun}")
 
         run_in_background(work, done, lambda error: (self.set_busy(False), self.error(str(error))))
 

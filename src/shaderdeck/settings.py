@@ -89,6 +89,19 @@ class Settings:
             self.data["nexus_previous_handler"] = value
         self.save()
 
+    @property
+    def auto_update(self) -> bool:
+        """Install updates found by the startup check without asking (off by default)."""
+        return self.data.get("auto_update") is True
+
+    @auto_update.setter
+    def auto_update(self, value: bool) -> None:
+        if value:
+            self.data["auto_update"] = True
+        else:
+            self.data.pop("auto_update", None)
+        self.save()
+
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")

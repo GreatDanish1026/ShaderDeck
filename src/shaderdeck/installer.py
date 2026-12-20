@@ -167,6 +167,8 @@ def pe_architecture(path: Path) -> int:
 class InstallStore:
     def __init__(self, path: Path):
         self.path = path
+        # Called as observer(game_id, before, after) after every change (history.History.observe).
+        self.observer = None
 
     def all(self) -> dict[str, GameInstall]:
         try:
@@ -180,17 +182,29 @@ class InstallStore:
 
     def save(self, install: GameInstall) -> None:
         values = self.all()
+        before = values.get(install.game_id)
         values[install.game_id] = install
+        self._write(values)
+        self._notify(install.game_id, before, install)
+
+    def remove(self, game_id: str) -> None:
+        values = self.all()
+        before = values.pop(game_id, None)
+        self._write(values)
+        self._notify(game_id, before, None)
+
+    def _write(self, values: dict[str, GameInstall]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps({key: value.to_dict() for key, value in values.items()}, indent=2))
         temporary.replace(self.path)
 
-    def remove(self, game_id: str) -> None:
-        values = self.all()
-        values.pop(game_id, None)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({key: value.to_dict() for key, value in values.items()}, indent=2))
+    def _notify(self, game_id: str, before: GameInstall | None, after: GameInstall | None) -> None:
+        if self.observer:
+            try:
+                self.observer(game_id, before, after)
+            except Exception:  # noqa: BLE001 - history must never break an install
+                pass
 
 
 class Installer:

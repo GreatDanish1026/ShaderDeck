@@ -21,6 +21,8 @@ from .safe_launch import SafeModeManager
 from .shaders import ShaderPackService
 from .addons import AddonService
 from .nexus import NexusService
+from .history import History
+from .rollback import RollbackService
 
 
 @dataclass
@@ -47,3 +49,17 @@ class Services:
         self.shaders = ShaderPackService(self.cache, self.installer)
         self.addons = AddonService(self.installer)
         self.nexus = NexusService(self.settings, self.cache, self.installer._download)
+        self.history = History(self.data / "history.json", self._component_name)
+        self.store.observer = self.history.observe
+        self.rollback = RollbackService(self.data / "rollback", self.installer, self.backups)
+
+    def _component_name(self, key: str) -> str:
+        """"shaders:sweetfx" -> "SweetFX", "addon:autohdr" -> "AutoHDR" (for the history)."""
+        from .shaders import PACKS_BY_ID
+
+        kind, _, ident = key.partition(":")
+        if kind == "shaders" and ident in PACKS_BY_ID:
+            return PACKS_BY_ID[ident].name
+        if kind == "addon" and (addon := self.addons.find(ident)):
+            return addon.name
+        return ident

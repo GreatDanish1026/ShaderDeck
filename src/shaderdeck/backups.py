@@ -11,7 +11,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from .installer import InstallStore, sha256
+from .installer import InstallStore, is_config_file, sha256
 from . import hdr
 from .limiters import LIMITER_IDS
 from .models import Game, GameInstall, ManagedFile
@@ -134,7 +134,9 @@ class BackupService:
             manifest = self._manifest(archive)
         return self._summary(manifest)
 
-    def restore(self, game: Game, source: Path) -> BackupSummary:
+    def restore(self, game: Game, source: Path, keep_settings: bool = False) -> BackupSummary:
+        """keep_settings: leave settings files (.ini, .toml) that exist as they are now (undoing an update
+        must not throw away settings changed in game since)."""
         roots = {"game": game.install_dir.resolve()}
         if game.prefix:
             roots["prefix"] = game.prefix.resolve()
@@ -172,6 +174,13 @@ class BackupService:
             timestamp = int(time.time())
             for item, staged_file, destination in staged:
                 current = existing.get(destination)
+                if keep_settings and destination.exists() and (
+                        is_config_file(destination) or destination.suffix.casefold() == ".toml"):
+                    records.append(ManagedFile(
+                        str(destination), str(item["component"]), sha256(destination),
+                        current.backup if current else None, current.previous_component if current else None,
+                    ))
+                    continue
                 backup = Path(current.backup) if current and current.backup else None
                 previous_component = current.previous_component if current else None
                 if destination.exists() and (not current or sha256(destination) != current.sha256):
