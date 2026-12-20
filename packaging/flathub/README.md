@@ -12,7 +12,7 @@ there.
    metainfo, merge, tag, push the tag (see "Release steps" in `CLAUDE.md`). It must be a full release, not a
    pre-release, and its metainfo must contain the screenshots (anything after v0.3.0 does).
 2. Set `tag` and `commit` in the manifest to that tag and its full commit hash
-   (`git rev-parse v0.3.1^{commit}`).
+   (`git rev-parse v1.0.0^{commit}`).
 3. Build and lint as Flathub does:
 
    ```bash

@@ -62,6 +62,21 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="1.0.0" date="2026-12-20">
+      <description>
+        <p>The first stable release of ShaderDeck, and the first on Flathub.</p>
+        <ul>
+          <li>One-step HDR setup: ReShade, the matching RenoDX add-on and launch options with one button</li>
+          <li>Per-game compatibility data from RHI: warnings, notes, install folders, graphics APIs and RenoDX settings</li>
+          <li>Steam, Heroic, Lutris and Bottles games, with launch options for each</li>
+          <li>27 shader packs and a ReShade add-on manager</li>
+          <li>Frame limiters, REFramework, OptiScaler, the Ultimate ASI Loader and experimental DLSS 5 neural rendering</li>
+          <li>FSR 4 and DLSS upgrades through GE-Proton launch options</li>
+          <li>Update All with a list to choose from, undo for the last update and a per-game history</li>
+          <li>Nexus Mods downloads with a personal API key, VAC warnings and experimental Vulkan support</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-20">
       <description>
         <p>The first public preview of ShaderDeck.</p>
