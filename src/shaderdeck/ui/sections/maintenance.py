@@ -108,7 +108,8 @@ class MaintenanceGroup(Adw.PreferencesGroup):
         names = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "a frame limiter",
                  "reframework": "REFramework", "asi": "the ASI Loader", "optiscaler": "OptiScaler"}
         components = sorted({
-            names.get(component, "Shader packs" if component.startswith("shaders:") else component)
+            names.get(component, "Shader packs" if component.startswith("shaders:")
+                      else "ReShade add-ons" if component.startswith("addon:") else component)
             for component in summary.components
         })
         other = (f" It was exported from {summary.game_name}, so check that it suits this game."

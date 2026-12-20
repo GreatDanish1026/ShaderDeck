@@ -187,6 +187,23 @@ def github_latest_tag(repo: str, timeout: float = 15) -> str | None:
     return urllib.parse.unquote(match.group(1)) if match else None
 
 
+def github_branch_head(repo: str, branch: str, timeout: float = 20) -> str | None:
+    """The commit a branch points at, from git's smart-HTTP ref list.
+
+    Unlike the REST API (60 requests an hour without a token) this isn't rate-limited. The list isn't
+    cached: it changes with every push, and a stale answer would hide updates."""
+    import re
+
+    req = urllib.request.Request(
+        f"https://github.com/{repo}.git/info/refs?service=git-upload-pack",
+        headers={"User-Agent": USER_AGENT},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        body = response.read(MAX_BYTES)
+    match = re.search(rb"([0-9a-f]{40}) refs/heads/" + re.escape(branch.encode()) + rb"(?:\n|\x00)", body)
+    return match.group(1).decode() if match else None
+
+
 class TokenRejected(OSError):
     """GitHub answered 401: the token is wrong, expired or revoked."""
 

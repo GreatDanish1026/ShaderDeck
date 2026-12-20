@@ -275,7 +275,7 @@ def next_repair_component(health: InstallHealth) -> str | None:
     for component in ("reshade", "renodx", "luma"):
         if component in affected:
             return component
-    return next((component for component in sorted(affected) if component.startswith("shaders:")), None)
+    return next((component for component in sorted(affected) if component.startswith(("shaders:", "addon:"))), None)
 
 
 def match_renodx(manifest, game: Game, mods: list[RenoDxMod], rules=None) -> ModMatch:

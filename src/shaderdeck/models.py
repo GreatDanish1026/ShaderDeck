@@ -128,6 +128,8 @@ class GameInstall:
     limiter_release: str | None = None
     # Shader pack id -> installed repository commit.
     shader_packs: dict[str, str] = field(default_factory=dict)
+    # ReShade add-on id (addons.py) -> installed release fingerprint.
+    addons: dict[str, str] = field(default_factory=dict)
     # Implicit-layer registry value added for Vulkan games (see vulkan.py).
     vulkan_layer: dict[str, Any] | None = None
 

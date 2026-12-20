@@ -108,7 +108,28 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - Backups cover every component (`backups.METADATA_FIELDS`; older backups leave newer fields alone) and
   re-register the Vulkan layer on restore. RenoDX's "Game settings" row has Reset
   (`Installer.reset_renodx_settings`: overwrites the plan's keys, for pre-rules installs).
-- `shaders.py`: 14 curated packs installed to `reshade-shaders/{Shaders,Textures}/<pack>/`.
+- `addons.py` + `ui/sections/reshade_addons.py` (Tier 2 item 8, 2026-12-20; NOT `ui/sections/addons.py`,
+  which holds the RenoDX/Luma rows): ReShade add-on manager, "ReShade add-ons" expander under Mods. Catalog =
+  crosire's `Addons.ini` (list branch, raw GitHub, `net.fetch` ETag cache, offline from `net.cached`) +
+  `EXTRAS` (RHI's: HDR Metadata, RenoDX Upgrade/DLSS Fix/DevKit, Screenshot Discord Fix, two REST forks).
+  `SKIPPED`: RenoDX and Display Commander (own sections), OBS Capture, 3DGameBridge, window transparency
+  (Windows-only); entries without downloads drop out. Ids are name slugs (`slug(split_name(...))`).
+  `AddonService.install`: `.addon64`/`.addon32`/`.addon` beside ReShade (`limiter_target_dir`), zips' `.fx/.fxh`
+  to `reshade-shaders/Shaders/addon-<id>/` (+ search paths); component `addon:<id>`, record
+  `GameInstall.addons` (id → `remote_artifact_version` fingerprint), in backups, Update All, repair.
+  `group="rest"`: one REST variant per game (same file name), installing another switches. 32-bit games
+  show "64-bit only" where there's no build. All 25 downloaded and installed for real into synthetic
+  64/32-bit games; none tried in a live game.
+- `shaders.py`: 27 curated packs installed to `reshade-shaders/{Shaders,Textures}/<pack>/`, grouped by
+  `category` (`CATEGORIES`: HDR, General, Lighting and depth, Retro and stylized) under headings in the
+  expander. Tier 2 item 7 (2026-12-20) added Pumbo AutoHDR, clshortfuse, smolbbsoop, RCAS, Glamarye, Insane,
+  OtisFX, METEOR, QuarkFX, ZenteonFX, Azen, RSRetroArch, CRT-Standalone. `layout="root"` takes top-level
+  `.fx/.fxh` (RCAS, CRT-Standalone). `requires` installs header packs first and blocks their removal
+  (`dependents_of`): METEOR → iMMERSE (`MartysMods/mmx_*.fxh`), ZenteonFX → QuarkFX (`QuarkCommon.fxh`); RHI's
+  "Azen requires smolbbsoop" is wrong (Azen only includes ReShade.fxh). Update checks use git's smart-HTTP ref
+  list (`net.github_branch_head`, not rate-limited), with the REST API as fallback. All 27 were installed for
+  real into a synthetic game; only `technicolor.fx`/`template.fx` names repeat across packs (separate folders).
+  Not done: Lilium/Pumbo from releases (branch heads are fine), include scan, profiles, preset resolver.
 - Bottles (2026-12-20, `discover_bottles`, `launchers/bottles.py`): one game per `External_Programs` entry
   of `<data>/bottles/<name>/bottle.yml` (native `~/.local/share/bottles`, Flatpak
   `~/.var/app/com.usebottles.bottles/data/bottles`, plus absolute bottle paths in `library.yml`). Id

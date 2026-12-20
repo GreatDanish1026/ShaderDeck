@@ -19,6 +19,7 @@ from .settings import Settings
 from . import net
 from .safe_launch import SafeModeManager
 from .shaders import ShaderPackService
+from .addons import AddonService
 
 
 @dataclass
@@ -43,3 +44,4 @@ class Services:
         self.templates = TemplateLibrary(self.data / "reshade-templates")
         self.safe_mode = SafeModeManager(self.data / "safe-mode.json", self.store)
         self.shaders = ShaderPackService(self.cache, self.installer)
+        self.addons = AddonService(self.installer)

@@ -7,7 +7,7 @@ from gi.repository import Adw, Gtk
 from ... import progress
 from ...installer import FileConflict
 from ...status import conflict_text
-from ...shaders import PACKS_BY_ID, SHADER_PACKS, STANDARD_PACK, ShaderPack
+from ...shaders import CATEGORIES, PACKS_BY_ID, SHADER_PACKS, STANDARD_PACK, ShaderPack, dependents_of
 from ..widgets import Badge, button, confirm, open_uri, run_in_background
 
 if TYPE_CHECKING:
@@ -21,11 +21,6 @@ class PackRow(Adw.ActionRow):
         self.set_subtitle(pack.description)
         self.section = section
         self.pack = pack
-        if pack.hdr:
-            hdr = Gtk.Label(label="HDR", valign=Gtk.Align.CENTER)
-            hdr.add_css_class("chip")
-            hdr.add_css_class("chip-accent")
-            self.add_prefix(hdr)
         link = button("", lambda: open_uri(pack.url), icon="adw-external-link-symbolic", flat=True,
                       tooltip=f"Open {pack.repo} on GitHub")
         self.add_suffix(link)
@@ -47,12 +42,15 @@ class PackRow(Adw.ActionRow):
         self.install_button.set_visible(not present or update)
         self.install_button.set_label("Update" if update else "Install")
         self.install_button.set_sensitive(ready and not busy)
-        dependents = [other for other in installed if other != STANDARD_PACK]
-        removable = present and not (self.pack.id == STANDARD_PACK and dependents)
+        dependents = dependents_of(self.pack.id, installed)
         self.remove_button.set_visible(present)
-        self.remove_button.set_sensitive(removable and not busy)
-        if present and self.pack.id == STANDARD_PACK and dependents:
-            self.remove_button.set_tooltip_text("Other packs rely on these headers")
+        self.remove_button.set_sensitive(present and not dependents and not busy)
+        if present and dependents:
+            names = ", ".join(PACKS_BY_ID[other].name for other in dependents)
+            self.remove_button.set_tooltip_text(
+                "Other packs rely on these headers" if self.pack.id == STANDARD_PACK else f"{names} uses these files")
+        else:
+            self.remove_button.set_tooltip_text(f"Remove {self.pack.name}")
 
 
 class ShaderPacksRow(Adw.ExpanderRow):
@@ -62,8 +60,14 @@ class ShaderPacksRow(Adw.ExpanderRow):
         self.badge = Badge()
         self.add_suffix(self.badge)
         self.rows = [PackRow(self, pack) for pack in SHADER_PACKS]
-        for row in self.rows:
-            self.add_row(row)
+        for category in CATEGORIES:
+            heading = Gtk.Label(label=category, xalign=0, margin_start=12, margin_top=12, margin_bottom=6)
+            heading.add_css_class("heading")
+            heading.add_css_class("dim-label")
+            self.add_row(heading)
+            for row in self.rows:
+                if row.pack.category == category:
+                    self.add_row(row)
         self.updates: dict[str, str] = {}
         self._checked_for: str | None = None
 

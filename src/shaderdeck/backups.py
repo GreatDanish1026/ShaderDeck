@@ -100,6 +100,7 @@ class BackupService:
             })
         metadata = {field: getattr(install, field) for field in METADATA_FIELDS}
         metadata["shader_packs"] = dict(install.shader_packs)
+        metadata["addons"] = dict(install.addons)
         manifest = {
             "schema": SCHEMA_VERSION,
             "game_name": game.name,
@@ -212,6 +213,8 @@ class BackupService:
                     value = False
                 setattr(install, field, value)
         install.shader_packs = dict(manifest["metadata"].get("shader_packs") or {})
+        if "addons" in manifest["metadata"]:  # older backups predate add-ons: keep the game's
+            install.addons = dict(manifest["metadata"]["addons"] or {})
         install.reshade_template = None
         install.reshade_template_backup = None
         try:
@@ -277,7 +280,7 @@ class BackupService:
                 or item.get("root") not in {"game", "prefix"}
                 or not (
                     item.get("component") in allowed_components
-                    or bool(re.fullmatch(r"shaders:[a-z0-9-]+", str(item.get("component"))))
+                    or bool(re.fullmatch(r"(shaders|addon):[a-z0-9-]+", str(item.get("component"))))
                 )
                 or not isinstance(digest, str) or len(digest) != 64
                 or not all(character in "0123456789abcdef" for character in digest)
@@ -319,6 +322,12 @@ class BackupService:
             for key, value in packs.items()
         ):
             raise BackupError("Backup manifest has invalid shader pack metadata")
+        addons = metadata.get("addons", {})
+        if not isinstance(addons, dict) or not all(
+            isinstance(key, str) and re.fullmatch(r"[a-z0-9-]+", key) and isinstance(value, str)
+            for key, value in addons.items()
+        ):
+            raise BackupError("Backup manifest has invalid add-on metadata")
         if metadata.get("reshade_channel") not in {"stable", "nightly"}:
             raise BackupError("Backup manifest has an invalid ReShade channel")
         return manifest

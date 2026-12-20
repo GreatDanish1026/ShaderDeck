@@ -523,6 +523,13 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                             updates.append(PendingUpdate(game, f"shaders:{pack_id}", commit))
                     except Exception:  # noqa: BLE001
                         notes.append(f"{game.name}: could not check shader packs")
+                if install.addons:
+                    try:
+                        services.addons.catalog()
+                        for addon_id, release in services.addons.updates(install).items():
+                            updates.append(PendingUpdate(game, f"addon:{addon_id}", release))
+                    except Exception:  # noqa: BLE001
+                        notes.append(f"{game.name}: could not check ReShade add-ons")
             return updates, notes, manifest, raw_mods, mods, luma_mods, latest_reshade, latest_nightly
 
         def done(value: object) -> None:
@@ -606,6 +613,9 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                         elif update.component.startswith("shaders:"):
                             pack = PACKS_BY_ID[update.component.removeprefix("shaders:")]
                             services.shaders.install(update.game, pack, commit=update.available)
+                        elif update.component.startswith("addon:") and (
+                                addon := services.addons.find(update.component.removeprefix("addon:"))):
+                            services.addons.install(update.game, addon, release=update.available)
                         else:
                             raise InstallError("the update package is unavailable")
                         completed.append(update)

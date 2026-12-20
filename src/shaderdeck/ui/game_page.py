@@ -31,6 +31,7 @@ from .sections.optiscaler import OptiScalerRow
 from .sections.maintenance import MaintenanceGroup
 from .sections.reshade import ReShadeRow
 from .sections.shaders import ShaderPacksRow
+from .sections.reshade_addons import AddonsRow
 from .widgets import Badge, CoverArt, button, confirm, message, open_folder, run_in_background
 
 if TYPE_CHECKING:
@@ -172,10 +173,12 @@ class GamePage(Gtk.Box):
         self.luma_row = LumaRow(self)
         self.limiter_row = LimiterRow(self)
         self.shaders_row = ShaderPacksRow(self)
+        self.addons_row = AddonsRow(self)
         self.reframework_row = ReFrameworkRow(self)
         self.asi_row = AsiLoaderRow(self)
         self.optiscaler_row = OptiScalerRow(self)
-        for row in (self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row, self.shaders_row):
+        for row in (self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row, self.shaders_row,
+                    self.addons_row):
             self.mods_group.add(row)
         content.append(self.mods_group)
         for row in (self.reframework_row, self.optiscaler_row, self.asi_row):
@@ -573,7 +576,7 @@ class GamePage(Gtk.Box):
         self.actions.lookup_action("remove-all").set_enabled(bool(install and install.files) and not self.busy and not self.safe_active)
         self._refresh_setup(install)
         for section in (self.reframework_row, self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row,
-                        self.shaders_row, self.optiscaler_row, self.asi_row,
+                        self.shaders_row, self.addons_row, self.optiscaler_row, self.asi_row,
                         self.launch_group, self.maintenance_group):
             section.refresh()
         self.mods_group.set_sensitive(not self.safe_active)
@@ -830,6 +833,8 @@ class GamePage(Gtk.Box):
                 self.confirm_install(f"limiter:{install.limiter_id}")
         elif component and component.startswith("shaders:"):
             self.shaders_row.install_pack(component.removeprefix("shaders:"))
+        elif component and component.startswith("addon:"):
+            self.addons_row.install_addon(component.removeprefix("addon:"))
 
     # -- Launch options -------------------------------------------------------
     def apply_launch_options(self, then: Callable[[], None] | None = None) -> None:

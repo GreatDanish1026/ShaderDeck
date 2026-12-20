@@ -1178,7 +1178,9 @@ class Installer:
                       and (only is None or item.component in only)), None)
         if owner:
             names = asi_loader.COMPONENT_NAMES
-            raise InstallError(f"{destination.name} is already used by {names.get(owner, owner)} in this game")
+            label = ("another ReShade add-on" if owner.startswith("addon:")
+                     else "a shader pack" if owner.startswith("shaders:") else names.get(owner, owner))
+            raise InstallError(f"{destination.name} is already used by {label} in this game")
 
     @staticmethod
     def dll_owners(install: GameInstall | None, directory: Path) -> dict[str, str]:
@@ -1551,8 +1553,11 @@ class Installer:
             install.peak_nits = None
         if component is None:
             install.shader_packs = {}
+            install.addons = {}
         elif component.startswith("shaders:"):
             install.shader_packs.pop(component.removeprefix("shaders:"), None)
+        elif component.startswith("addon:"):
+            install.addons.pop(component.removeprefix("addon:"), None)
         if install.files:
             self.store.save(install)
         else:
@@ -1560,7 +1565,7 @@ class Installer:
 
     def remove_component(self, game_id: str, component: str) -> None:
         """Remove one component, cascading ReShade removal through its add-ons."""
-        if component not in {"reshade", "renodx", "luma", "limiter", "reframework", "asi", "optiscaler"} and not re.fullmatch(r"shaders:[a-z0-9-]+", component):
+        if component not in {"reshade", "renodx", "luma", "limiter", "reframework", "asi", "optiscaler"} and not re.fullmatch(r"(shaders|addon):[a-z0-9-]+", component):
             raise InstallError("Unknown managed component")
         if component == "asi":
             install = self.store.get(game_id)
