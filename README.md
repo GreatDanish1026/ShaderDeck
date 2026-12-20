@@ -13,6 +13,7 @@ The application is designed for Bazzite and other gaming-focused Linux distribut
 - **RenoDX and Luma** matched from their live catalogs, RHI's RenoDX database and a curated, schema-validated game manifest. Add-ons hosted on Nexus Mods or Discord open in your browser, and ShaderDeck spots the finished download in your Downloads folder and offers to install it.
 - **Per-game compatibility data from [RHI](https://github.com/RankFTW/RHI).** Warnings before installs RHI's testers advise against (for example RenoDX in games with well-tuned native HDR), notes and links for each mod, the right install folder and graphics API for games that need one, per-game UE-Extended and Unity settings for RenoDX, and launchers and tools hidden from the library. RHI's manifest ships with ShaderDeck; everything refreshes from GitHub and is cached for offline use.
 - **Shader packs.** 27 curated collections in four groups (HDR, general, lighting and depth, retro), including Lilium's HDR shaders and Pumbo's AutoHDR. Each installs into its own folder beside ReShade and updates from its repository. Packs that use another pack's headers bring it along. Only the official repository provides the shared `ReShade.fxh` headers.
+- **Nexus Mods.** Add your personal API key in Preferences. With Premium, RenoDX add-ons that are only on Nexus install directly; with a free account, ShaderDeck can open the site's "Mod Manager Download" links (opt-in, and it hands them back to your previous mod manager when turned off).
 - **ReShade add-ons** from ReShade's official add-on list, plus extras that RHI offers: AutoHDR, HDR metadata, RenoDX Upgrade, Effect Shader Toggler (REST) and its forks, screenshot tools and more. Builds match the game's bitness, effect files go in their own folder, and add-ons update with everything else.
 - **Frame limiters.** ReLimiter (v4 on NVIDIA, v3 otherwise) or Display Commander as ReShade add-ons, one per game.
 - **Other tools.** REFramework for RE Engine games (installed before ReShade, as those games need), OptiScaler (stable or nightly builds, DLSS inputs on AMD and Intel, and OptiPatcher for games it supports), and the Ultimate ASI Loader under a DLL name you pick. ReShade and OptiScaler can also load as `.asi` plugins through the ASI Loader, which leaves `dxgi.dll` free for other mods.
@@ -85,6 +86,7 @@ Portable backups contain only ShaderDeck-managed files beneath the selected game
 - `src/shaderdeck/installer.py`: downloads, installs, verification, backups of replaced files and removal
 - `src/shaderdeck/vulkan.py`: Khronos loader download and prefix registry layer entries
 - `src/shaderdeck/shaders.py`: curated shader packs and per-pack installs
+- `src/shaderdeck/nexus.py`: Nexus Mods API (personal key) and nxm:// links
 - `src/shaderdeck/addons.py`: ReShade add-on catalog (official list plus extras) and installs
 - `src/shaderdeck/launchers/`: Steam (VDF), Heroic (JSON) and Lutris (YAML) launch options
 - `src/shaderdeck/status.py`: what each component shows, computed without GTK

@@ -99,8 +99,9 @@ GENERIC_DESCRIPTIONS = {
 
 def renodx_view(
     game: Game, install: GameInstall | None, health: InstallHealth | None,
-    match: ModMatch, latest_release: str | None, catalog_loaded: bool,
+    match: ModMatch, latest_release: str | None, catalog_loaded: bool, direct_nexus: bool = False,
 ) -> ComponentView:
+    """direct_nexus: a Premium Nexus key lets a Nexus-only add-on download without the browser."""
     mod = match.mod
     has_install = bool(install and install.renodx_name)
     if not mod:
@@ -130,6 +131,9 @@ def renodx_view(
             return ComponentView("New release", ACCENT, installed_subtitle, "Update", can_install, removable=True)
         return ComponentView("Installed", SUCCESS, installed_subtitle, None, False, removable=True)
     needs_reshade = not bool(install and install.reshade_version)
+    if manual and direct_nexus:
+        return ComponentView("Nexus Mods", ACCENT, subtitle,
+                             "Install with ReShade" if needs_reshade else "Install", can_install)
     if manual:
         return ComponentView("Manual download", WARNING, subtitle, "Get add-on…", can_install)
     badge = "Engine add-on" if match.generic else "Available"

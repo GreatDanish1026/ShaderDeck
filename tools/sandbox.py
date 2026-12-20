@@ -88,8 +88,16 @@ Sandbox Bottles Game / Sandbox Bottles Tool (one bottle, "Sandbox Bottle")
       Configure both, Restore one: the other stays "Configured"; Restore it too and
       home/.local/share/bottles/bottles/Sandbox Bottle/bottle.yml is back as it was.
 
+Sandbox DX11 Game, after ReShade
+  [ ] Shader packs: four groups; installing METEOR also installs iMMERSE, whose trash button
+      is then disabled ("METEOR uses these files") until METEOR is removed.
+  [ ] ReShade add-ons: installing REST, then a REST fork, shows "Switch" and replaces it.
+      Sandbox 32-bit Game: 64-bit-only add-ons show a disabled "64-bit only" button.
+
 Elsewhere
   [ ] Preferences (Ctrl+,): adding and removing a GitHub token.
+  [ ] Preferences › Nexus Mods: a wrong key is refused; a real one shows your account and
+      whether it is Premium. (The link switch is off here: it needs the installed app.)
   [ ] Update All with nothing to update; Browse Mods; keyboard shortcuts (Ctrl+?).
   [ ] Resize the window narrow and wide.
 
@@ -103,6 +111,11 @@ CHECKS THAT NEED A REAL GAME (run ShaderDeck normally; these change the game fol
       both overlays appear.
   [ ] FSR 4 upgrade with GE-Proton in a game with FSR 3.1: the game (or OptiScaler) shows FSR 4.
   [ ] ReShade as reshade.asi through the ASI Loader: ReShade's banner appears.
+  [ ] A ReShade add-on (AutoHDR, HDR Metadata): it shows in ReShade's Add-ons tab.
+  [ ] Nexus: a game whose RenoDX add-on is only on Nexus Mods. Premium: Install downloads and
+      installs it. Free: turn on "Open Mod Manager Download links", click Open on Nexus Mods,
+      then Mod Manager Download: ShaderDeck downloads it and asks to install. Turn the switch
+      off again and check the link opens your previous mod manager (or nothing) once more.
   [ ] Removing each of these restores the game folder (compare with Steam's "Verify
       integrity of game files", which should find nothing to fix).
 """

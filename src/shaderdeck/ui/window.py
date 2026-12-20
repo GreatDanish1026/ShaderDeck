@@ -16,7 +16,8 @@ from ..drop_imports import (
 )
 from ..installer import InstallError, is_newer_version, pe_architecture, remote_artifact_version
 from ..limiters import limiter_for
-from .. import hdr, optiscaler, progress, reframework
+from .. import hdr, nexus, optiscaler, progress, reframework
+from ..downloads import downloads_dir
 from ..manifest import GameManifest
 from ..models import Game, LumaMod, RenoDxMod
 from ..reshade_channels import NightlyBuild
@@ -171,6 +172,48 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             "RHI game manifest", "RankFTW and RHI contributors", Gtk.License.GPL_3_0, None,
         )
         about.present(self)
+
+    # -- Nexus Mods links ---------------------------------------------------------
+    def handle_nxm(self, uri: str) -> None:
+        """A "Mod Manager Download" link: save the file to Downloads.
+
+        The RenoDX row watching for this mod then offers to install it; otherwise it just stays there."""
+        link = nexus.parse_nxm(uri)
+        if not link:
+            self.error("This Nexus Mods link isn't one ShaderDeck understands.")
+            return
+        service = self.services.nexus
+        if not service.client():
+            confirm(self, "Add your Nexus Mods API key",
+                    "ShaderDeck needs your personal API key to download from Nexus Mods. Add it in "
+                    "Preferences, then click Mod Manager Download again.",
+                    "Open Preferences", self.show_preferences)
+            return
+        if link.expired:
+            self.error("This download link has expired. Click Mod Manager Download on Nexus Mods again.")
+            return
+        self.set_busy(True, "Downloading from Nexus Mods…")
+        reporter = self.progress_reporter()
+        folder = downloads_dir()
+
+        def work() -> object:
+            with progress.reporting(reporter):
+                return service.download_nxm(link, folder)
+
+        def done(value: object) -> None:
+            self.set_busy(False)
+            path: Path = value  # type: ignore[assignment]
+            row = self.page.renodx_row
+            if row.watching_for(link.domain, link.mod_id):
+                row.found_download(path)
+            else:
+                self.toast(f"Saved {path.name} to {folder.name}")
+
+        def failed(error: BaseException) -> None:
+            self.set_busy(False)
+            self.error(str(error))
+
+        run_in_background(work, done, failed)
 
     # -- Feedback ------------------------------------------------------------------
     def toast(self, text: str) -> None:

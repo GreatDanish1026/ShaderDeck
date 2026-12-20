@@ -108,6 +108,20 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - Backups cover every component (`backups.METADATA_FIELDS`; older backups leave newer fields alone) and
   re-register the Vulkan layer on restore. RenoDX's "Game settings" row has Reset
   (`Installer.reset_renodx_settings`: overwrites the plan's keys, for pre-rules installs).
+- `nexus.py` (Tier 2 item 9, 2026-12-20): Nexus Mods with a personal API key (`settings.nexus_api_key`,
+  `nexus_account` = (name, premium) from `users/validate.json`; Preferences › Nexus Mods). No SSO: it needs an
+  app registered with Nexus (RHI's slug is RHI's own). `NexusClient` sends `apikey` + `Application-Name`;
+  `main_file` = newest MAIN file (as RHI). RenoDX rows whose mod is Nexus-only (`parse_mod_url(source_url)`,
+  no direct URL): Premium → `renodx_view(direct_nexus=True)` "Install" downloads via `download_link.json`
+  into `cache/nexus/<game>-<mod>-<file>/`; with any key, "Open on Nexus Mods" opens the Files tab with the
+  main file selected (`files_page`, `&nmm=1` when the handler is on). nxm:// (free accounts): the app has
+  `HANDLES_OPEN`, `run(sys.argv)` and `Exec=shaderdeck %U`; `window.handle_nxm` downloads to Downloads and
+  hands it to the RenoDX row when it is waiting for that mod (`watching_for`/`found_download`), else
+  toasts. The desktop file does NOT claim `x-scheme-handler/nxm` (no clash with other mod managers);
+  the opt-in switch edits `~/.config/mimeapps.list` directly (works in the Flatpak via home access) and
+  restores the previous default (`settings.nexus_previous_handler`). Switch disabled when no installed
+  desktop file (source runs). Checked: unit tests with a fake API, sandbox dialogs, the Flatpak taking an
+  nxm arg. NOT checked against the real API (no key here) or a real click on Nexus.
 - `addons.py` + `ui/sections/reshade_addons.py` (Tier 2 item 8, 2026-12-20; NOT `ui/sections/addons.py`,
   which holds the RenoDX/Luma rows): ReShade add-on manager, "ReShade add-ons" expander under Mods. Catalog =
   crosire's `Addons.ini` (list branch, raw GitHub, `net.fetch` ETag cache, offline from `net.cached`) +

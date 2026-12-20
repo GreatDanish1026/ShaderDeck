@@ -6,10 +6,10 @@ from typing import TYPE_CHECKING
 
 from gi.repository import Adw, GLib, Gtk
 
-from ... import hdr
+from ... import hdr, nexus, progress
 from ...downloads import downloads_dir, find_new_download, source_label
 from ...status import luma_view, renodx_view, rule_notes
-from ..widgets import Badge, NotesRow, button, confirm, open_file, open_uri, set_action_button
+from ..widgets import Badge, NotesRow, button, confirm, open_file, open_uri, run_in_background, set_action_button
 
 if TYPE_CHECKING:
     from ..game_page import GamePage
@@ -81,7 +81,9 @@ class RenoDXRow(Adw.ExpanderRow):
         mod = page.renodx.mod
         install = page.install
         latest = page.state.artifact_versions.get(mod.url) if mod and mod.url else None
-        view = renodx_view(game, install, page.health, page.renodx, latest, page.state.renodx_loaded)
+        on_nexus = self._nexus_target() is not None
+        direct = on_nexus and page.services.nexus.premium
+        view = renodx_view(game, install, page.health, page.renodx, latest, page.state.renodx_loaded, direct)
         view = page.gate(view)
         self.set_subtitle(view.subtitle)
         self.badge.show_view(view)
@@ -103,10 +105,15 @@ class RenoDXRow(Adw.ExpanderRow):
             label = source_label(mod.source_url)
             self.source_row.set_visible(True)
             self.source_row.set_title(f"Open on {label}" if label != "the source page" else "Open mod page")
-            self.source_row.set_subtitle(
-                "Download it there while signed in; ShaderDeck picks it up from your Downloads folder"
-                if manual else mod.source_url
-            )
+            if direct:
+                text = "Install downloads it with your Nexus Premium account. Open the page to read about the mod"
+            elif on_nexus and nexus.handler_enabled():
+                text = "Click Mod Manager Download there; ShaderDeck downloads and installs it"
+            elif manual:
+                text = "Download it there while signed in; ShaderDeck picks it up from your Downloads folder"
+            else:
+                text = mod.source_url
+            self.source_row.set_subtitle(text)
         else:
             self.source_row.set_visible(False)
         self.watch_row.set_visible(self._watch_source is not None)
@@ -148,14 +155,61 @@ class RenoDXRow(Adw.ExpanderRow):
             return
         if mod.url:
             self.page.confirm_install("renodx")
+        elif self._nexus_target() and self.page.services.nexus.premium:
+            self._install_from_nexus()
         else:
             self._open_source()
+
+    def _nexus_target(self) -> tuple[str, int] | None:
+        """(game domain, mod id) when the add-on is only on Nexus Mods."""
+        mod = self.page.renodx.mod
+        if not mod or mod.url:
+            return None
+        return nexus.parse_mod_url(mod.source_url)
+
+    def _install_from_nexus(self) -> None:
+        page = self.page
+        target = self._nexus_target()
+        if not target or page.busy:
+            return
+        page.set_busy(True, "Downloading from Nexus Mods…")
+        reporter = page.window.progress_reporter()
+        service = page.services.nexus
+
+        def work() -> object:
+            with progress.reporting(reporter):
+                return service.download_main(*target)
+
+        def done(value: object) -> None:
+            page.set_busy(False)
+            path, _file = value  # type: ignore[misc]
+            page.confirm_install("renodx", path)
+
+        def failed(error: BaseException) -> None:
+            page.set_busy(False)
+            confirm(page.window, "Couldn't download from Nexus Mods", str(error),
+                    "Open Nexus Page", self._open_source)
+
+        run_in_background(work, done, failed)
 
     def _open_source(self) -> None:
         mod = self.page.renodx.mod
         if not mod or not mod.source_url:
             return
-        open_uri(mod.source_url)
+        target = self._nexus_target()
+        service = self.page.services.nexus
+        if target and service.client():
+            # Open the Files tab with the main file selected: one click less, and with the nxm handler on,
+            # its Mod Manager Download button sends the file straight to ShaderDeck.
+            handler = nexus.handler_enabled()
+
+            def opened(value: object) -> None:
+                file_id = value.file_id if isinstance(value, nexus.NexusFile) else None
+                open_uri(nexus.files_page(*target, file_id, mod_manager=handler) if file_id else mod.source_url)
+
+            run_in_background(lambda: service.main_file(*target), opened, lambda _error: open_uri(mod.source_url))
+        else:
+            open_uri(mod.source_url)
         if not mod.url:
             self.start_watching()
 
@@ -167,10 +221,15 @@ class RenoDXRow(Adw.ExpanderRow):
         self._watch_game = game.id
         self._watch_since = time.time() - 5
         folder = downloads_dir()
-        self.watch_row.set_subtitle(f"Download the add-on in your browser. ShaderDeck is watching {folder}.")
+        how = ("Click Mod Manager Download, or download the add-on in your browser."
+               if self._nexus_target() and nexus.handler_enabled() else "Download the add-on in your browser.")
+        self.watch_row.set_subtitle(f"{how} ShaderDeck is watching {folder}.")
         self.watch_row.set_visible(True)
         self.set_expanded(True)
         self._watch_source = GLib.timeout_add_seconds(2, self._poll, folder)
+
+    def watching_for(self, domain: str, mod_id: int) -> bool:
+        return self._watch_source is not None and self._nexus_target() == (domain, mod_id)
 
     def stop_watching(self) -> None:
         if self._watch_source is not None:
@@ -199,15 +258,23 @@ class RenoDXRow(Adw.ExpanderRow):
             self._last_size = (match.path, size)
             return GLib.SOURCE_CONTINUE
         self._watch_source = None
+        self.found_download(match.path)
+        return GLib.SOURCE_REMOVE
+
+    def found_download(self, path: Path) -> None:
+        """Offer a finished download (from the watcher, or an nxm:// link for this mod) for installing."""
+        page = self.page
+        mod = page.renodx.mod
         self.stop_watching()
-        self._ignored.add(match.path)
+        self._ignored.add(path)
+        if not mod:
+            return
         confirm(
-            page.window, f"Install {match.path.name}?",
+            page.window, f"Install {path.name}?",
             f"ShaderDeck found this new download and will install it as the {mod.name} add-on.",
-            "Install", lambda: page.confirm_install("renodx", match.path),
+            "Install", lambda: page.confirm_install("renodx", path),
             extra=("other", "Choose Another File…", self.choose_file),
         )
-        return GLib.SOURCE_REMOVE
 
     def choose_file(self) -> None:
         open_file(

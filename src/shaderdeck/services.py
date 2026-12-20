@@ -20,6 +20,7 @@ from . import net
 from .safe_launch import SafeModeManager
 from .shaders import ShaderPackService
 from .addons import AddonService
+from .nexus import NexusService
 
 
 @dataclass
@@ -45,3 +46,4 @@ class Services:
         self.safe_mode = SafeModeManager(self.data / "safe-mode.json", self.store)
         self.shaders = ShaderPackService(self.cache, self.installer)
         self.addons = AddonService(self.installer)
+        self.nexus = NexusService(self.settings, self.cache, self.installer._download)

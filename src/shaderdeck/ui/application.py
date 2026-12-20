@@ -59,7 +59,9 @@ class ShaderDeckApplication(Adw.Application):
     def __init__(self) -> None:
         # The sandbox must never hand its window over to a real ShaderDeck that is already open.
         flags = Gio.ApplicationFlags.NON_UNIQUE if sandboxed() else Gio.ApplicationFlags.DEFAULT_FLAGS
-        super().__init__(application_id=APP_ID, flags=flags)
+        # HANDLES_OPEN: nxm:// links from Nexus Mods' "Mod Manager Download" button arrive as open requests,
+        # in the already running ShaderDeck when there is one.
+        super().__init__(application_id=APP_ID, flags=flags | Gio.ApplicationFlags.HANDLES_OPEN)
 
     def do_startup(self) -> None:
         if sandboxed():
@@ -86,6 +88,17 @@ class ShaderDeckApplication(Adw.Application):
         window = self.props.active_window or ShaderDeckWindow(self)
         window.present()
 
+    def do_open(self, files: list[Gio.File], _count: int, _hint: str) -> None:
+        self.do_activate()
+        window = self.props.active_window
+        for item in files:
+            uri = item.get_uri()
+            if uri.casefold().startswith("nxm:"):
+                window.handle_nxm(uri)  # type: ignore[union-attr]
+
 
 def main() -> int:
-    return ShaderDeckApplication().run(None)
+    import sys
+
+    # Arguments are passed on so an nxm:// link given by the desktop file reaches do_open.
+    return ShaderDeckApplication().run(sys.argv)

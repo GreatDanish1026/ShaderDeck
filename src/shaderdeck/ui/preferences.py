@@ -1,4 +1,5 @@
-"""Preferences: peak brightness for HDR mods, and the optional GitHub token that raises the API rate limit."""
+"""Preferences: peak brightness for HDR mods, the optional GitHub token that raises the API rate limit, and the
+Nexus Mods API key and link handler."""
 from __future__ import annotations
 
 import os
@@ -6,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from gi.repository import Adw, Gtk
 
-from .. import hdr, net
+from .. import hdr, net, nexus
 from .widgets import button, open_uri, run_in_background
 
 if TYPE_CHECKING:
@@ -54,8 +55,10 @@ class PreferencesDialog(Adw.PreferencesDialog):
         group.add(create)
 
         page.add(group)
+        page.add(self._nexus_group())
         self.add(page)
         self._show_saved()
+        self._show_nexus()
 
     # -- HDR -------------------------------------------------------------------
     def _hdr_group(self) -> Adw.PreferencesGroup:
@@ -132,6 +135,126 @@ class PreferencesDialog(Adw.PreferencesDialog):
             self.window.error(str(error))
 
         run_in_background(lambda: installer.apply_peak_nits_everywhere(value), done, failed)
+
+    # -- Nexus Mods --------------------------------------------------------------
+    def _nexus_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(
+            title="Nexus Mods",
+            description=(
+                "Some RenoDX add-ons are only on Nexus Mods. With your API key, ShaderDeck downloads them for you: "
+                "directly with a Premium account, or through the site's Mod Manager Download button with a free one. "
+                "The key is stored only on this computer and sent only to Nexus Mods."
+            ),
+        )
+        self._nexus_check = 0
+        self.nexus_row = Adw.PasswordEntryRow(use_markup=False, show_apply_button=True)
+        self.nexus_row.set_title("Personal API key")
+        self.nexus_row.connect("apply", lambda *_: self._nexus_apply())
+        group.add(self.nexus_row)
+
+        self.nexus_status = Adw.ActionRow(use_markup=False, subtitle_lines=0)
+        self.nexus_status.set_title("Account")
+        self.nexus_spinner = Adw.Spinner(visible=False)
+        self.nexus_status.add_suffix(self.nexus_spinner)
+        self.nexus_remove = button("Remove Key", self._nexus_remove, destructive=True)
+        self.nexus_status.add_suffix(self.nexus_remove)
+        group.add(self.nexus_status)
+
+        get_key = Adw.ActionRow(use_markup=False, activatable=True)
+        get_key.set_title("Get your API key on Nexus Mods")
+        get_key.set_subtitle("Sign in, then copy the Personal API Key at the bottom of the page")
+        get_key.add_suffix(Gtk.Image.new_from_icon_name("adw-external-link-symbolic"))
+        get_key.connect("activated", lambda *_: open_uri(nexus.API_KEYS_PAGE))
+        group.add(get_key)
+
+        self.handler_row = Adw.SwitchRow(use_markup=False)
+        self.handler_row.set_title("Open Mod Manager Download links")
+        self.handler_row.set_active(nexus.handler_enabled())
+        self.handler_row.connect("notify::active", lambda *_: self._handler_changed())
+        group.add(self.handler_row)
+        return group
+
+    def _show_nexus(self, text: str | None = None, busy: bool = False) -> None:
+        settings = self.settings
+        key = settings.nexus_api_key
+        account = settings.nexus_account
+        if text is None:
+            if not key:
+                text = "No key · Nexus-only add-ons open in your browser"
+            elif account and account[1]:
+                text = f"{account[0]} · Premium: Nexus-only add-ons install directly"
+            elif account:
+                text = f"{account[0]} · Free account: use Mod Manager Download links"
+            else:
+                text = "Key saved"
+        self.nexus_status.set_subtitle(text)
+        self.nexus_spinner.set_visible(busy)
+        self.nexus_remove.set_visible(bool(key))
+        installed = nexus.installed_desktop_file(nexus.DESKTOP_ID) is not None
+        self.handler_row.set_sensitive(installed or self.handler_row.get_active())
+        if not installed:
+            self.handler_row.set_subtitle("Available when ShaderDeck is installed, not when it runs from source")
+        else:
+            previous = settings.nexus_previous_handler
+            restore = (f" Turning it off gives them back to {previous.removesuffix('.desktop')}." if previous
+                       else "")
+            self.handler_row.set_subtitle(
+                "ShaderDeck downloads the file the site's Mod Manager Download button links to. Other mod "
+                "managers stop receiving those links while this is on." + restore)
+
+    def _nexus_apply(self) -> None:
+        key = self.nexus_row.get_text().strip()
+        if not key:
+            return
+        self._nexus_check += 1
+        check = self._nexus_check
+        self._show_nexus("Checking with Nexus Mods…", busy=True)
+        service = self.window.services.nexus
+
+        def done(value: object) -> None:
+            if check != self._nexus_check:
+                return
+            user: nexus.NexusUser = value  # type: ignore[assignment]
+            self.settings.nexus_api_key = key
+            self.settings.nexus_account = (user.name, user.premium)
+            self.nexus_row.set_text("")
+            self._show_nexus()
+            self.window.page.refresh()
+            self.window.toast("Nexus Mods API key saved")
+
+        def failed(error: BaseException) -> None:
+            if check != self._nexus_check:
+                return
+            # A rejected key is never saved; an unreachable Nexus leaves the old state alone.
+            self._show_nexus(str(error) if isinstance(error, nexus.KeyRejected)
+                             else f"Couldn't check the key: {error}")
+
+        run_in_background(lambda: service.check(key), done, failed)
+
+    def _nexus_remove(self) -> None:
+        self._nexus_check += 1
+        self.settings.nexus_api_key = None
+        self.nexus_row.set_text("")
+        self._show_nexus()
+        self.window.page.refresh()
+        self.window.toast("Nexus Mods API key removed")
+
+    def _handler_changed(self) -> None:
+        wanted = self.handler_row.get_active()
+        if wanted == nexus.handler_enabled():
+            return
+        path = nexus.mimeapps_path()
+        try:
+            if wanted:
+                self.settings.nexus_previous_handler = nexus.default_handler(path) or ""
+                nexus.set_default_handler(path, nexus.DESKTOP_ID)
+            else:
+                nexus.set_default_handler(path, self.settings.nexus_previous_handler or None)
+                self.settings.nexus_previous_handler = None
+        except OSError as error:
+            self.window.error(f"Couldn't change the link handler: {error}")
+        self._show_nexus()
+        self.window.page.refresh()
 
     # -- State -----------------------------------------------------------------
     def _show_saved(self) -> None:

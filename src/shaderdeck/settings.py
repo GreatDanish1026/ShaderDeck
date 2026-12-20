@@ -43,6 +43,52 @@ class Settings:
             self.data.pop("peak_nits", None)
         self.save()
 
+    @property
+    def nexus_api_key(self) -> str | None:
+        """Preferences › Nexus Mods: a personal API key (only sent to api.nexusmods.com)."""
+        value = self.data.get("nexus_api_key")
+        return value if isinstance(value, str) and value else None
+
+    @nexus_api_key.setter
+    def nexus_api_key(self, value: str | None) -> None:
+        value = (value or "").strip()
+        if value:
+            self.data["nexus_api_key"] = value
+        else:
+            self.data.pop("nexus_api_key", None)
+            self.data.pop("nexus_account", None)
+        self.save()
+
+    @property
+    def nexus_account(self) -> tuple[str, bool] | None:
+        """(user name, premium) from the last key check, so the UI knows without asking Nexus each time."""
+        value = self.data.get("nexus_account")
+        if isinstance(value, dict) and isinstance(value.get("name"), str):
+            return value["name"], bool(value.get("premium"))
+        return None
+
+    @nexus_account.setter
+    def nexus_account(self, value: tuple[str, bool] | None) -> None:
+        if value:
+            self.data["nexus_account"] = {"name": value[0], "premium": bool(value[1])}
+        else:
+            self.data.pop("nexus_account", None)
+        self.save()
+
+    @property
+    def nexus_previous_handler(self) -> str | None:
+        """The nxm:// handler before ShaderDeck took over ("" when there was none); restored when turned off."""
+        value = self.data.get("nexus_previous_handler")
+        return value if isinstance(value, str) else None
+
+    @nexus_previous_handler.setter
+    def nexus_previous_handler(self, value: str | None) -> None:
+        if value is None:
+            self.data.pop("nexus_previous_handler", None)
+        else:
+            self.data["nexus_previous_handler"] = value
+        self.save()
+
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")
