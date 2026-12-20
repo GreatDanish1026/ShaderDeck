@@ -1,45 +1,25 @@
-# Submitting ShaderDeck to Flathub
+# Flathub
 
-`io.github.GreatDanish1026.ShaderDeck.json` here is the manifest for Flathub. It is the same as
-`packaging/io.github.GreatDanish1026.ShaderDeck.json` except that ShaderDeck is built from a tagged commit
-of this repository instead of the local folder. After Flathub accepts the app, this file lives in
-`github.com/flathub/io.github.GreatDanish1026.ShaderDeck`, and each release only updates `tag` and `commit`
-there.
+ShaderDeck isn't on Flathub yet. Flathub's [Generative AI policy](https://docs.flathub.org/docs/for-app-authors/requirements#generative-ai-policy)
+decides how a submission has to be made:
 
-## Before submitting
+- The Flathub manifest must not contain AI-generated or AI-assisted content, even if that is disclosed. Write it
+  by hand. `packaging/io.github.GreatDanish1026.ShaderDeck.json` (the local build) must not be copied into a
+  submission, and the Flathub version must build from a tagged commit (`"type": "git"` with `tag` and `commit`),
+  not the local folder.
+- AI tools must not open or automate the submission pull request, or write its description, comments or
+  replies.
+- Other AI-generated material in the app (code, documentation) must be disclosed in the pull request, naming the
+  affected parts and roughly how much.
+- Flathub generally doesn't accept apps with a very short development history; build one up with commits and
+  releases first.
 
-1. Release the version to submit: bump `__version__` and `pyproject.toml`, add its `<release>` to the
-   metainfo, merge, tag, push the tag (see "Release steps" in `CLAUDE.md`). It must be a full release, not a
-   pre-release, and its metainfo must contain the screenshots (anything after v0.3.0 does).
-2. Set `tag` and `commit` in the manifest to that tag and its full commit hash
-   (`git rev-parse v1.0.0^{commit}`).
-3. Build and lint as Flathub does:
+What's ready in this repository: store screenshots and captions, brand colors and the store description in
+`data/io.github.GreatDanish1026.ShaderDeck.metainfo.xml`, and full (non-pre-release) GitHub releases.
 
-   ```bash
-   mkdir -p ~/.cache/shaderdeck-flathub && cp io.github.GreatDanish1026.ShaderDeck.json ~/.cache/shaderdeck-flathub/
-   cd ~/.cache/shaderdeck-flathub
-   flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest io.github.GreatDanish1026.ShaderDeck.json
-   flatpak run org.flatpak.Builder --user --force-clean --repo=repo \
-       --mirror-screenshots-url=https://dl.flathub.org/media/ builddir io.github.GreatDanish1026.ShaderDeck.json
-   ostree commit --repo=repo --canonical-permissions --branch=screenshots/x86_64 builddir/files/share/app-info/media
-   flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo repo
-   ```
+## What the permissions are used for
 
-   The only remaining warnings should be `finish-args-flatpak-spawn-access` (see below) and, if the
-   manifest is still on GNOME 50, `runtime-update-available`.
-
-## Submitting
-
-1. Fork `github.com/flathub/flathub` with "Copy the master branch only" unticked.
-2. `git clone --branch=new-pr git@github.com:<you>/flathub.git`, then `git checkout -b add-shaderdeck`.
-3. Copy in `io.github.GreatDanish1026.ShaderDeck.json`, commit, push.
-4. Open a pull request against **`new-pr`** (not `master`) titled
-   `Add io.github.GreatDanish1026.ShaderDeck`, and fill in the template. Paste the permission explanation
-   below into it.
-5. The bot builds it (`bot, build` in a comment re-runs it). Fix problems by pushing to the same branch;
-   don't close and reopen the pull request.
-
-## Permission explanation (for the pull request)
+Background for writing your own explanation; don't paste this text into the submission.
 
 ShaderDeck installs ReShade and other mods into the folders of Windows games run through Steam, Heroic,
 Lutris and Bottles, and edits those launchers' per-game launch options.

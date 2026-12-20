@@ -14,6 +14,9 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   then `flatpak run io.github.GreatDanish1026.ShaderDeck`.
 - `ux-overhaul` was merged into `main` through PR #1 (2026-12-19). Start new work on a branch off `main` and
   merge it through a pull request (the owner's choice: safest). Commit or push only when the owner asks.
+- Flathub (see `packaging/flathub/README.md`): its Generative AI policy forbids AI-generated or AI-assisted
+  Flathub manifests and AI-opened or AI-written submission pull requests, descriptions and replies. Don't write
+  either; an earlier generated manifest was removed on 2026-12-20. Help only with research and debugging.
 - Never write to the owner's real game folders, prefixes or launcher configs while testing: use a temporary
   `XDG_DATA_HOME`/`XDG_CACHE_HOME` and a synthetic game (fake PE `.exe` under a temp dir).
 - `tools/sandbox.py [--flatpak] [--reset] [--checklist]`: the owner's manual test bed. Runs the app with
