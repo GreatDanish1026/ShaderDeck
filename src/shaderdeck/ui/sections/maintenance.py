@@ -132,7 +132,8 @@ class MaintenanceGroup(Adw.PreferencesGroup):
             page.window.error(str(error))
             return
         names = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "a frame limiter",
-                 "reframework": "REFramework", "asi": "the ASI Loader", "optiscaler": "OptiScaler"}
+                 "reframework": "REFramework", "asi": "the ASI Loader", "optiscaler": "OptiScaler",
+                 "neural": "neural rendering"}
         components = sorted({
             names.get(component, "Shader packs" if component.startswith("shaders:")
                       else "ReShade add-ons" if component.startswith("addon:") else component)

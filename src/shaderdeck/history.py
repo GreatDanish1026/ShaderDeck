@@ -63,7 +63,8 @@ def _components(install: GameInstall | None, names: Callable[[str], str]) -> dic
         result["ReShade"] = (f"ReShade {install.reshade_version}{channel}",
                              (install.reshade_version, install.reshade_channel, install.reshade_release))
     for label, prefix in (("RenoDX", "renodx"), ("Luma", "luma"), ("Frame limiter", "limiter"),
-                          ("REFramework", "reframework"), ("ASI Loader", "asi"), ("OptiScaler", "optiscaler")):
+                          ("REFramework", "reframework"), ("ASI Loader", "asi"), ("OptiScaler", "optiscaler"),
+                          ("Neural rendering", "neural")):
         name = getattr(install, f"{prefix}_name")
         if not name:
             continue

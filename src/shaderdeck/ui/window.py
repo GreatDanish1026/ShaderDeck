@@ -16,7 +16,7 @@ from ..drop_imports import (
 )
 from ..installer import InstallError, is_newer_version, pe_architecture, remote_artifact_version
 from ..limiters import limiter_for
-from .. import hdr, history, nexus, optiscaler, progress, reframework
+from .. import hdr, history, neural, nexus, optiscaler, progress, reframework
 from ..downloads import downloads_dir
 from ..manifest import GameManifest
 from ..models import Game, LumaMod, RenoDxMod
@@ -166,6 +166,9 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
         about.add_credit_section("Compatibility data", [
             "RHI by RankFTW https://github.com/RankFTW/RHI",
             "RenoDX databases by Scrungus https://github.com/RankFTW/rhi-repo",
+        ])
+        about.add_credit_section("Neural rendering", [
+            "DLSSNR Linux by NapXDD https://github.com/NapXDD/addon-dlssnr-linux",
         ])
         about.add_acknowledgement_section("Thanks to", ["RHI's testers", "The RenoDX and Luma communities"])
         about.add_legal_section(
@@ -530,6 +533,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                     components.append(("asi", install.asi_url, None))
                 if install.optiscaler_dll and install.optiscaler_url:
                     components.append(("optiscaler", install.optiscaler_url, None))
+                if install.neural_name:
+                    components.append(("neural", neural.RELEASE_URL, None))
                 if install.limiter_id and game.executable:
                     try:
                         limiter = limiter_for(install.limiter_id, nvidia)
@@ -681,6 +686,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                                                nightly=install.optiscaler_url == optiscaler.NIGHTLY_URL)
                         elif update.component == "asi" and install.asi_dll:
                             install_asi(services, state, update.game, install.asi_dll, False, release=update.available)
+                        elif update.component == "neural":
+                            services.installer.install_neural(update.game, release=update.available)
                         elif update.component == "reframework":
                             install_reframework(services, state, update.game, False, release=update.available)
                         elif update.component == "limiter" and install.limiter_id:

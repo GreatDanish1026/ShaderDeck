@@ -393,6 +393,36 @@ def limiter_choice_action(install: GameInstall | None, limiter_id: str, game_rea
     return ("Install with ReShade" if needs_reshade else "Install"), game_ready
 
 
+# -- Neural rendering ---------------------------------------------------------------------------
+NEURAL_INTRO = ("Experimental. DLSS 5 neural rendering on top of the game's DLSS, in DirectX 12 games on RTX 40 "
+                "and 50 series cards. Single-player games only.")
+
+
+def neural_view(
+    game: Game, install: GameInstall | None, health: InstallHealth | None,
+    blockers: list[str], model_ready: bool, latest_release: str | None, new_model: bool = False,
+) -> ComponentView:
+    """The Neural rendering row's header. model_ready: a model file is chosen, or one is in the game.
+    new_model: installed, and the user chose another model file to put in its place."""
+    from .neural import RELEASE_URL, model_text
+
+    if install and install.neural_name:
+        subtitle = f"{install.neural_name} · {model_text(install.neural_model)}"
+        if _needs_repair(health, "neural"):
+            return ComponentView("Repair needed", ERROR, subtitle, "Repair", game.is_ready, removable=True)
+        if artifact_update_available(install, "neural", RELEASE_URL, latest_release):
+            return ComponentView("New release", ACCENT, subtitle, "Update", game.is_ready, removable=True)
+        if new_model:
+            return ComponentView("Installed", SUCCESS, subtitle, "Use New Model", game.is_ready, removable=True)
+        return ComponentView("Installed", SUCCESS, subtitle, None, False, removable=True)
+    if blockers:
+        return ComponentView("Not available", NEUTRAL, f"{NEURAL_INTRO}\n{blockers[0]}")
+    if not model_ready:
+        return ComponentView("Experimental", WARNING, f"{NEURAL_INTRO}\nChoose NVIDIA's model file below first.",
+                             "Install", False)
+    return ComponentView("Experimental", WARNING, NEURAL_INTRO, "Install", game.is_ready)
+
+
 # -- REFramework ------------------------------------------------------------------------------
 def reframework_view(
     game: Game, install: GameInstall | None, health: InstallHealth | None, latest_release: str | None,

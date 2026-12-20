@@ -94,6 +94,10 @@ Sandbox DX11 Game, after ReShade
   [ ] ReShade add-ons: installing REST, then a REST fork, shows "Switch" and replaces it.
       Sandbox 32-bit Game: 64-bit-only add-ons show a disabled "64-bit only" button.
 
+  [ ] Neural rendering (NVIDIA computers): "Not available" until ReShade is installed as
+      dxgi.dll; Choose File… refuses a small DLL; with a model chosen, Install asks once
+      (experimental) and the launch options then ask for an update to turn on NVAPI.
+
 Updates (Sandbox DX11 Game)
   [ ] Files › History lists what ShaderDeck installed, with "Update All" where that applies.
   [ ] Files › Undo last update (shown after an update): Undo Update puts the previous files back
@@ -123,6 +127,9 @@ CHECKS THAT NEED A REAL GAME (run ShaderDeck normally; these change the game fol
       installs it. Free: turn on "Open Mod Manager Download links", click Open on Nexus Mods,
       then Mod Manager Download: ShaderDeck downloads it and asks to install. Turn the switch
       off again and check the link opens your previous mod manager (or nothing) once more.
+  [ ] Neural rendering in a DX12 game with DLSS (ProtonDB Gold or better), with the tested
+      model: turn on DLSS in game, open ReShade › Add-ons › DLSSNR Linux; F10 toggles it.
+      ReShade.log has "nr-fwd:" lines. Try Valve's Proton and GE-Proton.
   [ ] Removing each of these restores the game folder (compare with Steam's "Verify
       integrity of game files", which should find nothing to fix).
 """

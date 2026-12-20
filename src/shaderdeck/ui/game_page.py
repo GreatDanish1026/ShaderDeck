@@ -11,7 +11,7 @@ from ..api_detection import GraphicsApiDetection, detect_graphics_api
 from ..installer import FileConflict, InstallError, pe_architecture
 from ..launchers import LaunchOptionError
 from ..manifest import recommendation_for
-from .. import asi_loader, net, optiscaler, progress, reframework
+from .. import asi_loader, net, neural, optiscaler, progress, reframework
 from ..limiters import Limiter, limiter_for, release_tag
 from ..models import Game, GameInstall, InstallHealth
 from ..rules import GameRules, rules_executable
@@ -25,6 +25,7 @@ from ..vulkan import VULKAN_PROXY
 from .sections.addons import LumaRow, RenoDXRow
 from .sections.launch import LaunchGroup
 from .sections.limiter import LimiterRow
+from .sections.neural import NeuralRow
 from .sections.reframework import ReFrameworkRow
 from .sections.asi_loader import AsiLoaderRow
 from .sections.optiscaler import OptiScalerRow
@@ -174,11 +175,12 @@ class GamePage(Gtk.Box):
         self.limiter_row = LimiterRow(self)
         self.shaders_row = ShaderPacksRow(self)
         self.addons_row = AddonsRow(self)
+        self.neural_row = NeuralRow(self)
         self.reframework_row = ReFrameworkRow(self)
         self.asi_row = AsiLoaderRow(self)
         self.optiscaler_row = OptiScalerRow(self)
         for row in (self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row, self.shaders_row,
-                    self.addons_row):
+                    self.addons_row, self.neural_row):
             self.mods_group.add(row)
         content.append(self.mods_group)
         for row in (self.reframework_row, self.optiscaler_row, self.asi_row):
@@ -576,7 +578,7 @@ class GamePage(Gtk.Box):
         self.actions.lookup_action("remove-all").set_enabled(bool(install and install.files) and not self.busy and not self.safe_active)
         self._refresh_setup(install)
         for section in (self.reframework_row, self.reshade_row, self.renodx_row, self.luma_row, self.limiter_row,
-                        self.shaders_row, self.addons_row, self.optiscaler_row, self.asi_row,
+                        self.shaders_row, self.addons_row, self.neural_row, self.optiscaler_row, self.asi_row,
                         self.launch_group, self.maintenance_group):
             section.refresh()
         self.mods_group.set_sensitive(not self.safe_active)
@@ -655,6 +657,15 @@ class GamePage(Gtk.Box):
                 details.append(f"OptiScaler is installed as {target} and adds about 300 MB of files to the game folder.")
             if self.optiscaler_row.notes.get(target or "") == "reshade":
                 details.append("ReShade moves to ReShade64.dll and loads through OptiScaler.")
+        if component == "neural" and not (install and install.neural_name):
+            cautions.append(
+                "Neural rendering under Proton is experimental and community-made: it may crash some games or the GPU "
+                "driver. Use it only in single-player games. Launch options set by ShaderDeck also turn on Proton's "
+                "NVAPI, which it needs.")
+        if component == "neural":
+            if self.neural_row.model and self.neural_row.model_kind == neural.MODEL_OTHER:
+                cautions.append("The chosen model isn't the build the add-on was tested with. In testing, other builds "
+                                "crashed the game minutes into play.")
         if needs_reframework_first(self.game, install, component):
             details.append("REFramework (dinput8.dll) is installed first: RE Engine games need it before ReShade.")
         reshade_comes_along = bool(limiter and not (install and install.reshade_version))
@@ -723,7 +734,9 @@ class GamePage(Gtk.Box):
         if reframework_first:
             label = f"REFramework, {label}" if needs_reshade else f"REFramework and {label}"
         changes_dlls = (reframework_first or component == "reframework" or component.startswith("asi")
-                        or component.startswith("optiscaler"))
+                        or component.startswith("optiscaler") or component == "neural")
+        neural_model = self.neural_row.model if component == "neural" else None
+        neural_release = self.state.artifact_versions.get(neural.RELEASE_URL) if component == "neural" else None
         self.set_busy(True, f"Installing {label}…")
         reporter = self.window.progress_reporter()
 
@@ -743,6 +756,8 @@ class GamePage(Gtk.Box):
                                           nightly=nightly)
             if component == "reshade":
                 return self._install_reshade(game, proxy, channel, allow_backup)
+            if component == "neural":
+                return self.services.installer.install_neural(game, neural_model, allow_backup, neural_release)
             if limiter:
                 if needs_reshade:
                     self._install_reshade(game, proxy, channel, allow_backup)
@@ -765,6 +780,8 @@ class GamePage(Gtk.Box):
         def done(_value: object) -> None:
             self.set_busy(False)
             note = None
+            if component == "neural":
+                self.neural_row.model = self.neural_row.model_kind = None
             if component == "renodx" and is_source_fallback(renodx_mod):  # type: ignore[arg-type]
                 if self.services.launchers.backend(game):
                     try:
@@ -825,7 +842,7 @@ class GamePage(Gtk.Box):
                 self.renodx_row.install()
             else:
                 self.window.error("The installed RenoDX add-on is no longer in the catalog, so it can't be repaired automatically.")
-        elif component in ("reframework", "asi", "optiscaler"):
+        elif component in ("reframework", "asi", "optiscaler", "neural"):
             self.confirm_install(component)
         elif component == "limiter":
             install = self.install
@@ -892,7 +909,10 @@ class GamePage(Gtk.Box):
         status = self.services.launchers.status(game)
         record = status.record
         proxy, arguments = self.desired_launch()
-        if status.state == "configured" and record and (record.proxy != proxy or tuple(record.arguments) != arguments):
+        env = self.launch_group.extra_env()
+        if status.state == "configured" and record and (
+                record.proxy != proxy or tuple(record.arguments) != arguments
+                or dict(getattr(record, "env", None) or {}) != env):
             self.apply_launch_options()
 
     def remove_launch_options(self) -> None:
@@ -968,7 +988,7 @@ class GamePage(Gtk.Box):
                 note = f"Files removed, but launch options need attention: {error}"
         self.after_change()
         self.window.toast(note or (f"{COMPONENT_NAMES.get(component or '', 'Mods')} removed" if component else "All mods removed"))
-        if component in ("reframework", "asi", "optiscaler"):
+        if component in ("reframework", "asi", "optiscaler", "neural"):
             self.sync_launch_options()
 
     # -- Launch -----------------------------------------------------------------

@@ -71,9 +71,15 @@ def env_for(enabled: set[str]) -> dict[str, str]:
     return {upgrade.variable: "1" for upgrade in UPGRADES if upgrade.id in enabled}
 
 
+# Neural rendering (neural.py) needs Proton's NVAPI; Valve's Proton and GE-Proton name the switch differently.
+NVAPI_VARIABLES = ("PROTON_ENABLE_NVAPI", "PROTON_FORCE_NVAPI")
+
+
 def describe(env: dict[str, str]) -> str:
-    """ "FSR 4 upgrade", or "FSR 4 and DLSS upgrades", for the upgrades in env; empty when none."""
+    """ "FSR 4 upgrade", or "FSR 4 and DLSS upgrades", for the upgrades in env (plus NVAPI); empty when none."""
     names = [upgrade.title for upgrade in UPGRADES if upgrade.variable in env]
-    if len(names) > 1:
-        return " and ".join(name.removesuffix(" upgrade") for name in names) + " upgrades"
-    return names[0] if names else ""
+    text = (" and ".join(name.removesuffix(" upgrade") for name in names) + " upgrades" if len(names) > 1
+            else names[0] if names else "")
+    if any(variable in env for variable in NVAPI_VARIABLES):
+        text = f"{text} and NVAPI switch for neural rendering" if text else "NVAPI switch for neural rendering"
+    return text

@@ -151,6 +151,18 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   `group="rest"`: one REST variant per game (same file name), installing another switches. 32-bit games
   show "64-bit only" where there's no build. All 25 downloaded and installed for real into synthetic
   64/32-bit games; none tried in a live game.
+- `neural.py` + `Installer.install_neural` + `ui/sections/neural.py` (2026-12-20, the last feature for now): DLSS 5
+  neural rendering. RHI's methods (GITC Uplift, DLSS5 Tool/Feeder, NR OptiScaler forks) go through the driver's NGX
+  dispatch, which fails under Proton (OTA updater missing: black screen, FAIL_OutOfDate). ShaderDeck uses NapXDD's
+  `addon-dlssnr-linux` (GPL-3.0, `releases/latest/download/{dlssnr-linux.addon64,nvngx.dll_nrfwd.dll}`), which calls
+  the model directly through a forwarder; it runs on the game's DLSS-SR output (D3D12, ReShade as dxgi.dll, 64-bit,
+  RTX 40/50). `nvngx_dlssnr.dll` is NVIDIA's and not redistributable (RHI hosts builds on rhi-repo releases; we don't
+  use them): the user picks a file (`neural.looks_like_model`: MZ, >20 MB), or a game's own copy is used and never
+  replaced. `model_kind` compares with the one build the add-on author found stable (`TESTED_SHA256`); others
+  crashed games. Record `neural_name/url/release/model`, component `"neural"`, removed with ReShade. Launch options
+  add `PROTON_ENABLE_NVAPI=1` (Valve) and `PROTON_FORCE_NVAPI=1` (GE/cachyos) via `LaunchGroup.extra_env`;
+  `sync_launch_options` now also re-applies when env differs. Shown on NVIDIA computers (the owner: RTX 5080, driver
+  620.x; the AMD GPU is the CPU's iGPU). Real add-on download checked in a synthetic game; NOT tried in a live game.
 - `shaders.py`: 27 curated packs installed to `reshade-shaders/{Shaders,Textures}/<pack>/`, grouped by
   `category` (`CATEGORIES`: HDR, General, Lighting and depth, Retro and stylized) under headings in the
   expander. Tier 2 item 7 (2026-12-20) added Pumbo AutoHDR, clshortfuse, smolbbsoop, RCAS, Glamarye, Insane,
@@ -458,5 +470,4 @@ REFramework; the generic per-component record is still open, components still ge
 - DLSS upgrade: `PROTON_DLSS_UPGRADE=1`. FSR4 upgrade env vars depend on the Proton build (verify).
 - DLSS presets via dxvk-nvapi `DXVK_NVAPI_DRS_SETTINGS` instead of NVIDIA profiles.
 
-**Not applicable**: NVIDIA driver/profile settings, MFG/FG unlockers, HSF, RTX Encore, DLSS 5 neural
-rendering, BFI Presenter, RTX HDR/Auto HDR, display modes, overlay, achievements.
+**Not applicable**: NVIDIA driver/profile settings, MFG/FG unlockers, HSF, RTX Encore, BFI Presenter, RTX HDR/Auto HDR, display modes, overlay, achievements.

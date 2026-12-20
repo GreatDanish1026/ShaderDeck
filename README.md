@@ -16,6 +16,7 @@ The application is designed for Bazzite and other gaming-focused Linux distribut
 - **Updates you can review and undo.** Update All lists each game's updates with the installed and new versions, and you pick which to install (or let ShaderDeck install them when it starts). Before updating a game it keeps a snapshot, so the game's Files section can undo the last update, and a per-game history records everything ShaderDeck installed, updated or removed.
 - **Nexus Mods.** Add your personal API key in Preferences. With Premium, RenoDX add-ons that are only on Nexus install directly; with a free account, ShaderDeck can open the site's "Mod Manager Download" links (opt-in, and it hands them back to your previous mod manager when turned off).
 - **ReShade add-ons** from ReShade's official add-on list, plus extras that RHI offers: AutoHDR, HDR metadata, RenoDX Upgrade, Effect Shader Toggler (REST) and its forks, screenshot tools and more. Builds match the game's bitness, effect files go in their own folder, and add-ons update with everything else.
+- **Neural rendering (experimental).** DLSS 5 neural rendering under Proton on RTX 40 and 50 series cards, through NapXDD's [DLSSNR Linux](https://github.com/NapXDD/addon-dlssnr-linux) ReShade add-on, which works where RHI's Windows methods fail under Proton. It runs on the game's own DLSS in DirectX 12 games. NVIDIA's model (`nvngx_dlssnr.dll`) isn't published for redistribution, so you choose a copy you have (a game's own copy is used as it is). ShaderDeck also turns on Proton's NVAPI in the launch options.
 - **Frame limiters.** ReLimiter (v4 on NVIDIA, v3 otherwise) or Display Commander as ReShade add-ons, one per game.
 - **Other tools.** REFramework for RE Engine games (installed before ReShade, as those games need), OptiScaler (stable or nightly builds, DLSS inputs on AMD and Intel, and OptiPatcher for games it supports), and the Ultimate ASI Loader under a DLL name you pick. ReShade and OptiScaler can also load as `.asi` plugins through the ASI Loader, which leaves `dxgi.dll` free for other mods.
 - **Upscaler upgrades** through GE-Proton launch options: FSR 4 on AMD RDNA 3/4 (`PROTON_FSR4_UPGRADE=1`) and the newest DLSS on NVIDIA (`PROTON_DLSS_UPGRADE=1`), offered for the GPUs in your computer.
@@ -90,6 +91,7 @@ Portable backups contain only ShaderDeck-managed files beneath the selected game
 - `src/shaderdeck/history.py`, `rollback.py`: per-game change history and undoing the last update
 - `src/shaderdeck/nexus.py`: Nexus Mods API (personal key) and nxm:// links
 - `src/shaderdeck/addons.py`: ReShade add-on catalog (official list plus extras) and installs
+- `src/shaderdeck/neural.py`: DLSS 5 neural rendering (DLSSNR Linux add-on, model checks)
 - `src/shaderdeck/launchers/`: Steam (VDF), Heroic (JSON) and Lutris (YAML) launch options
 - `src/shaderdeck/status.py`: what each component shows, computed without GTK
 - `src/shaderdeck/downloads.py`: recognizing add-ons downloaded from Nexus Mods or Discord
@@ -107,4 +109,6 @@ ShaderDeck uses the official ReShade downloads and the public RenoDX and Luma Fr
 
 Per-game compatibility data comes from [RHI](https://github.com/RankFTW/RHI) by RankFTW, the Windows tool that ShaderDeck brings to Linux: its game manifest (GPL-3.0, like ShaderDeck), and the RenoDX databases (named mods, UE-Extended, Unity and Source games) made by Scrungus and published in [rhi-repo](https://github.com/RankFTW/rhi-repo). ShaderDeck reads them as published, so corrections belong upstream. Thank you to RankFTW, Scrungus and RHI's testers.
 
-ShaderDeck is not affiliated with ReShade, RenoDX, Luma Framework, RHI, LeShade, Valve, or Bazzite.
+Neural rendering uses [DLSSNR Linux](https://github.com/NapXDD/addon-dlssnr-linux) by NapXDD (GPL-3.0), downloaded from its releases. ShaderDeck doesn't download or ship NVIDIA's model.
+
+ShaderDeck is not affiliated with NVIDIA, ReShade, RenoDX, Luma Framework, RHI, LeShade, Valve, or Bazzite.

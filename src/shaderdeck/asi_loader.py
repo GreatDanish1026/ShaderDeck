@@ -38,7 +38,8 @@ PLUGIN_FOLDERS = ("", "scripts", "plugins", "update")
 # leaves dxgi.dll and the other names free for other mods. Lower case, like ShaderDeck's proxy names.
 RESHADE_ASI = "reshade.asi"
 COMPONENT_NAMES = {"reshade": "ReShade", "renodx": "RenoDX", "luma": "Luma", "limiter": "the frame limiter",
-                   "reframework": "REFramework", "optiscaler": "OptiScaler", "asi": "the ASI Loader"}
+                   "reframework": "REFramework", "optiscaler": "OptiScaler", "asi": "the ASI Loader",
+                   "neural": "neural rendering"}
 
 
 def url(bits: int) -> str:

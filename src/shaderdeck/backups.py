@@ -33,6 +33,7 @@ METADATA_FIELDS = (
     "optiscaler_dlss_inputs", "optiscaler_reshade", "optiscaler_optipatcher",
     "asi_dll", "asi_name", "asi_url", "asi_release",
     "limiter_id", "limiter_name", "limiter_url", "limiter_release",
+    "neural_name", "neural_url", "neural_release", "neural_model",
 )
 
 
