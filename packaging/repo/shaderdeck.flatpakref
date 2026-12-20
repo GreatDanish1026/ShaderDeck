@@ -1,0 +1,11 @@
+[Flatpak Ref]
+Title=ShaderDeck
+Name=io.github.GreatDanish1026.ShaderDeck
+Branch=stable
+Url=https://greatdanish1026.github.io/ShaderDeck/repo/
+SuggestRemoteName=shaderdeck
+Homepage=https://github.com/GreatDanish1026/ShaderDeck
+Icon=https://greatdanish1026.github.io/ShaderDeck/icon.svg
+RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
+IsRuntime=false
+GPGKey=@GPGKEY@

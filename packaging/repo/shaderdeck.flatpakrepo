@@ -1,0 +1,9 @@
+[Flatpak Repo]
+Title=ShaderDeck
+Url=https://greatdanish1026.github.io/ShaderDeck/repo/
+Homepage=https://github.com/GreatDanish1026/ShaderDeck
+Comment=ShaderDeck's own Flatpak repository
+Description=Stable releases of ShaderDeck, which installs ReShade, RenoDX and shader packs into Windows games.
+Icon=https://greatdanish1026.github.io/ShaderDeck/icon.svg
+DefaultBranch=stable
+GPGKey=@GPGKEY@
