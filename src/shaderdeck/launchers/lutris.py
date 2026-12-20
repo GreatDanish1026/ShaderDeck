@@ -7,7 +7,7 @@ from typing import Any
 from ..models import Game
 from .base import (
     MISSING, DocumentLaunchManager, LaunchOptionConflict, LaunchOptionError,
-    append_arguments, override_stems, wine_overrides,
+    append_arguments, env_conflict, override_stems, wine_overrides,
 )
 
 try:  # PyYAML ships with Lutris itself and on most gaming distributions.
@@ -35,7 +35,7 @@ class LutrisLaunchManager(DocumentLaunchManager):
 
     def desired(
         self, document: dict[str, Any], game: Game, proxy: str,
-        arguments: tuple[str, ...], hdr: bool,
+        arguments: tuple[str, ...], hdr: bool, env: dict[str, str],
     ) -> dict[tuple[str, ...], Any]:
         stems, mode = override_stems(proxy), "n,b"
         for stem in stems:
@@ -44,20 +44,17 @@ class LutrisLaunchManager(DocumentLaunchManager):
                 raise LaunchOptionConflict(
                     f"Lutris already overrides {stem} as '{existing}'. ShaderDeck left that DLL override untouched."
                 )
-        env = self.get(document, ("system", "env"))
-        if isinstance(env, dict) and env.get("WINEDLLOVERRIDES"):
+        existing_env = self.get(document, ("system", "env"))
+        if isinstance(existing_env, dict) and existing_env.get("WINEDLLOVERRIDES"):
             raise LaunchOptionConflict(
                 "This game already sets WINEDLLOVERRIDES in Lutris. Manage it manually so ShaderDeck does not overwrite a custom DLL configuration."
             )
         wanted: dict[tuple[str, ...], Any] = {("wine", "overrides", stem): mode for stem in stems}
-        if hdr:
-            for name in ("PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR"):
-                current = self.get(document, ("system", "env", name))
-                if current != MISSING and str(current) != "1":
-                    raise LaunchOptionConflict(
-                        f"This game already sets {name}={current} in Lutris. ShaderDeck left that custom HDR setting untouched."
-                    )
-                wanted[("system", "env", name)] = "1"
+        for name, value in env.items():
+            current = self.get(document, ("system", "env", name))
+            if current != MISSING and str(current) != value:
+                raise env_conflict("Lutris", name, current)
+            wanted[("system", "env", name)] = value
         if arguments:
             current = self.get(document, ("game", "args"))
             wanted[("game", "args")] = append_arguments(

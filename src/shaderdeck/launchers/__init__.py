@@ -1,4 +1,4 @@
-"""Launch-option management for Steam, Heroic and Lutris."""
+"""Launch-option management for Steam, Heroic, Lutris and Bottles."""
 from __future__ import annotations
 
 import subprocess
@@ -8,6 +8,7 @@ from typing import Iterable
 
 from ..host import process_running, run_host, which_host
 from ..models import Game
+from .bottles import BottlesLaunchManager
 from .base import LaunchOptionConflict, LaunchOptionError, LaunchStatus
 from .heroic import HeroicLaunchManager
 from .lutris import LutrisLaunchManager
@@ -22,6 +23,7 @@ RUNNING_NOTES = {
     "steam": "Steam overwrites launch options with its own copy when it exits, so changes made while it runs are lost.",
     "heroic": "Heroic keeps game settings in memory; restart it so the game picks up the new settings.",
     "lutris": "Restart Lutris if it is open so the game picks up the new settings.",
+    "bottles": "Restart Bottles if it is open so the game picks up the new settings.",
 }
 
 
@@ -31,6 +33,7 @@ class LaunchManager:
             "steam": SteamLaunchOptionManager(data_dir / "launch-options.json"),
             "heroic": HeroicLaunchManager(data_dir / "heroic-launch-options.json"),
             "lutris": LutrisLaunchManager(data_dir / "lutris-launch-options.json"),
+            "bottles": BottlesLaunchManager(data_dir / "bottles-launch-options.json"),
         }
 
     def backend(self, game: Game):
@@ -45,11 +48,13 @@ class LaunchManager:
         backend = self.backend(game)
         return backend.status(game) if backend else LaunchStatus("unsupported")
 
-    def apply(self, game: Game, proxy: str, arguments: Iterable[str] = (), hdr: bool = True):
+    def apply(self, game: Game, proxy: str, arguments: Iterable[str] = (), hdr: bool = True,
+              env: dict[str, str] | None = None):
+        """env: extra environment variables, such as PROTON_FSR4_UPGRADE=1 (upscalers.py)."""
         backend = self.backend(game)
         if not backend:
             raise LaunchOptionError(f"{game.store} launch options cannot be managed automatically.")
-        return backend.apply(game, proxy, tuple(arguments), hdr)
+        return backend.apply(game, proxy, tuple(arguments), hdr, dict(env or {}))
 
     def remove(self, game: Game) -> None:
         backend = self.backend(game)

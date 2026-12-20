@@ -12,7 +12,7 @@ import os
 import shutil
 import stat
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -47,6 +47,18 @@ class LaunchStatus:
 
 
 MISSING = {"__shaderdeck_missing__": True}
+HDR_ENV = {"PROTON_ENABLE_WAYLAND": "1", "PROTON_ENABLE_HDR": "1"}
+
+
+def wanted_env(hdr: bool, env: dict[str, str] | None) -> dict[str, str]:
+    """Every environment variable launch options set: HDR's (when on) and any extras."""
+    return {**(HDR_ENV if hdr else {}), **(env or {})}
+
+
+def env_conflict(launcher: str, name: str, current: object) -> LaunchOptionConflict:
+    return LaunchOptionConflict(
+        f"This game already sets {name}={current} in {launcher}. ShaderDeck left that setting untouched."
+    )
 
 
 def proxy_override(proxy: str) -> tuple[str, str]:
@@ -101,12 +113,23 @@ class DocumentRecord:
     original: dict[str, Any]
     applied: dict[str, Any]
     version: int = 2
+    # Extra environment variables asked for besides HDR's (PROTON_FSR4_UPGRADE…).
+    env: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> "DocumentRecord":
         value = dict(value)
         value["arguments"] = tuple(value.get("arguments", ()))
         return cls(**value)
+
+
+def _has_content(value: Any) -> bool:
+    """A container holding something other than empty containers ({"env": {}} is empty)."""
+    if value == MISSING:
+        return False
+    if isinstance(value, dict):
+        return any(_has_content(child) for child in value.values())
+    return True
 
 
 def _join(path: tuple[str, ...]) -> str:
@@ -167,8 +190,9 @@ class DocumentLaunchManager:
 
     def desired(
         self, document: dict[str, Any], game: Game, proxy: str,
-        arguments: tuple[str, ...], hdr: bool,
+        arguments: tuple[str, ...], hdr: bool, env: dict[str, str],
     ) -> dict[tuple[str, ...], Any]:
+        """env: every variable to set (HDR's included when hdr is on), see wanted_env."""
         raise NotImplementedError
 
     def summary(self, document: dict[str, Any], game: Game) -> str | None:
@@ -217,7 +241,8 @@ class DocumentLaunchManager:
         """Put back original values, deepest first, dropping containers left empty."""
         for key in sorted(record.original, key=lambda item: len(_split(item)), reverse=True):
             path, value = _split(key), record.original[key]
-            if value == MISSING and isinstance(self.get(document, path), dict) and self.get(document, path):
+            current = self.get(document, path)
+            if value == MISSING and isinstance(current, dict) and _has_content(current):
                 continue  # Something else now lives in a container we created.
             self.set(document, path, value)
 
@@ -243,6 +268,7 @@ class DocumentLaunchManager:
 
     def apply(
         self, game: Game, proxy: str, arguments: Iterable[str] = (), hdr: bool = True,
+        env: dict[str, str] | None = None,
     ) -> DocumentRecord:
         records = self._records()
         previous = records.get(game.id)
@@ -260,7 +286,8 @@ class DocumentLaunchManager:
         if previous:
             self._restore(document, previous)
         arguments = tuple(arguments)
-        wanted = self.desired(document, game, proxy, arguments, hdr)
+        env = dict(env or {})
+        wanted = self.desired(document, game, proxy, arguments, hdr, wanted_env(hdr, env))
         original: dict[str, Any] = dict(previous.original) if previous else {}
         for path_key in wanted:
             original.setdefault(_join(path_key), self.get(document, path_key))
@@ -280,7 +307,7 @@ class DocumentLaunchManager:
         if not backup.exists():
             shutil.copy2(path, backup)
         atomic_write(path, self.dump(document))
-        record = DocumentRecord(game.id, str(path), proxy, arguments, hdr, original, applied)
+        record = DocumentRecord(game.id, str(path), proxy, arguments, hdr, original, applied, env=env)
         records[game.id] = record
         self._save(records)
         return record

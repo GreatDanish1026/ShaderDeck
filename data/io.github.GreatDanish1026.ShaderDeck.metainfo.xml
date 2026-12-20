@@ -1,24 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.shaderdeck.ShaderDeck</id>
+  <id>io.github.GreatDanish1026.ShaderDeck</id>
   <name>ShaderDeck</name>
   <summary>Install ReShade, RenoDX and shader packs into Windows games</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <developer id="io.github.shaderdeck">
+  <developer id="io.github.greatdanish1026">
     <name>ShaderDeck contributors</name>
   </developer>
   <description>
-    <p>ShaderDeck finds the Windows games you play through Steam, Heroic and Lutris, and installs ReShade, RenoDX HDR add-ons, Luma and shader packs into them in one click.</p>
+    <p>ShaderDeck finds the Windows games you play through Steam, Heroic, Lutris and Bottles, and installs ReShade, RenoDX HDR add-ons, Luma and shader packs into them in one click.</p>
     <ul>
       <li>One-step HDR setup: ReShade, the matching RenoDX add-on and launch options</li>
-      <li>Steam, Heroic and Lutris launch options, restored exactly on removal</li>
+      <li>Steam, Heroic, Lutris and Bottles launch options, restored exactly on removal</li>
       <li>Shader packs including HDR tools, kept up to date</li>
       <li>File verification, repair, portable backups and launching without mods</li>
     </ul>
     <p>Mods can trigger anti-cheat. Use ShaderDeck with single-player games.</p>
   </description>
-  <launchable type="desktop-id">io.github.shaderdeck.ShaderDeck.desktop</launchable>
+  <provides>
+    <id>io.github.shaderdeck.ShaderDeck</id>
+  </provides>
+  <launchable type="desktop-id">io.github.GreatDanish1026.ShaderDeck.desktop</launchable>
   <url type="homepage">https://github.com/GreatDanish1026/ShaderDeck</url>
   <url type="bugtracker">https://github.com/GreatDanish1026/ShaderDeck/issues</url>
   <content_rating type="oars-1.1"/>

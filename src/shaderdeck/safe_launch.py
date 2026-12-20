@@ -10,7 +10,8 @@ from threading import Event
 
 from urllib.parse import quote
 
-from .host import process_running
+from .host import host_command, process_running
+from .launchers.bottles import bottles_cli
 from .installer import InstallStore
 from .models import Game
 
@@ -58,6 +59,16 @@ def launch_uri(game: Game) -> str | None:
     if store == "heroic" and game.runner:
         return f"heroic://launch?appName={quote(game.app_id)}&runner={quote(game.runner)}"
     return None
+
+
+def launch_command(game: Game) -> list[str] | None:
+    """A host command that starts the game, for launchers without a URI scheme (Bottles)."""
+    command = bottles_cli(game)
+    return host_command(command) if command else None
+
+
+def can_launch(game: Game) -> bool:
+    return bool(launch_uri(game) or launch_command(game))
 
 
 def game_process_running(executable: Path, proc_root: Path = Path("/proc")) -> bool:

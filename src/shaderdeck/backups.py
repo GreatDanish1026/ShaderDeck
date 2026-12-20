@@ -30,7 +30,7 @@ METADATA_FIELDS = (
     "luma_name", "luma_url", "luma_release",
     "reframework_name", "reframework_url", "reframework_release",
     "optiscaler_dll", "optiscaler_name", "optiscaler_url", "optiscaler_release",
-    "optiscaler_dlss_inputs", "optiscaler_reshade",
+    "optiscaler_dlss_inputs", "optiscaler_reshade", "optiscaler_optipatcher",
     "asi_dll", "asi_name", "asi_url", "asi_release",
     "limiter_id", "limiter_name", "limiter_url", "limiter_release",
 )
@@ -208,6 +208,8 @@ class BackupService:
                 value = manifest["metadata"][field]
                 if field == "optiscaler_dlss_inputs" and value is None:
                     value = True
+                if field == "optiscaler_optipatcher" and value is None:
+                    value = False
                 setattr(install, field, value)
         install.shader_packs = dict(manifest["metadata"].get("shader_packs") or {})
         install.reshade_template = None
@@ -298,11 +300,12 @@ class BackupService:
             if field == "peak_nits":
                 valid = value is None or (
                     isinstance(value, int) and not isinstance(value, bool) and hdr.MIN_NITS <= value <= hdr.MAX_NITS)
-            elif field == "optiscaler_dlss_inputs":
+            elif field in ("optiscaler_dlss_inputs", "optiscaler_optipatcher"):
                 valid = value is None or isinstance(value, bool)
             elif field in ("asi_dll", "optiscaler_dll", "optiscaler_reshade"):
-                # Become file names in the game folder: plain DLL names only.
-                valid = value is None or (isinstance(value, str) and bool(re.fullmatch(r"[A-Za-z0-9_.-]+\.dll", value)))
+                # Become file names in the game folder: plain DLL names only (and OptiScaler.asi).
+                valid = value is None or (isinstance(value, str) and bool(
+                    re.fullmatch(r"[A-Za-z0-9_.-]+\.dll", value) or value == "OptiScaler.asi"))
             elif field == "limiter_id":
                 valid = value is None or value in LIMITER_IDS
             else:

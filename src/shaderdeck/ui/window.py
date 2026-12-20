@@ -16,11 +16,11 @@ from ..drop_imports import (
 )
 from ..installer import InstallError, is_newer_version, pe_architecture, remote_artifact_version
 from ..limiters import limiter_for
-from .. import hdr, progress, reframework
+from .. import hdr, optiscaler, progress, reframework
 from ..manifest import GameManifest
 from ..models import Game, LumaMod, RenoDxMod
 from ..reshade_channels import NightlyBuild
-from ..safe_launch import SafeLaunchError, game_process_running, launch_uri
+from ..safe_launch import SafeLaunchError, can_launch, game_process_running, launch_command, launch_uri
 from ..services import Services
 from ..shaders import PACKS_BY_ID
 from ..updates import artifact_update_state, installed_reshade_target, resolve_luma, resolve_renodx
@@ -155,7 +155,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
 
     def show_about(self) -> None:
         about = Adw.AboutDialog(
-            application_name="ShaderDeck", application_icon="io.github.shaderdeck.ShaderDeck",
+            application_name="ShaderDeck", application_icon="io.github.GreatDanish1026.ShaderDeck",
             version=__version__, developer_name="ShaderDeck contributors",
             comments="Install ReShade, RenoDX, Luma and shader packs into Windows games on Linux.",
             website="https://github.com/GreatDanish1026/ShaderDeck",
@@ -594,7 +594,8 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
                             services.installer.install_luma(update.game, update.mod, release=update.available)
                         elif update.component == "optiscaler" and install.optiscaler_dll:
                             install_optiscaler(services, state, update.game, install.optiscaler_dll,
-                                               install.optiscaler_dlss_inputs, False, release=update.available)
+                                               install.optiscaler_dlss_inputs, False, release=update.available,
+                                               nightly=install.optiscaler_url == optiscaler.NIGHTLY_URL)
                         elif update.component == "asi" and install.asi_dll:
                             install_asi(services, state, update.game, install.asi_dll, False, release=update.available)
                         elif update.component == "reframework":
@@ -635,9 +636,19 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             "Launch Without Mods", lambda: self._safe_launch(game),
         )
 
+    @staticmethod
+    def start_game(game: Game) -> None:
+        """Start a game through its launcher: a URI (Steam, Heroic, Lutris) or a command (Bottles).
+
+        Raises GLib.Error or OSError when the launcher can't be started.
+        """
+        if uri := launch_uri(game):
+            Gio.AppInfo.launch_default_for_uri(uri, None)
+        elif command := launch_command(game):
+            Gio.Subprocess.new(command, Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE)
+
     def _safe_launch(self, game: Game) -> None:
-        uri = launch_uri(game)
-        if not uri or not game.executable:
+        if not can_launch(game) or not game.executable:
             self.error("This game has no launcher ShaderDeck can start it through.")
             return
         if game_process_running(game.executable):
@@ -645,7 +656,7 @@ class ShaderDeckWindow(Adw.ApplicationWindow):
             return
         try:
             session = self.services.safe_mode.enter(game)
-            Gio.AppInfo.launch_default_for_uri(uri, None)
+            self.start_game(game)
         except Exception as error:  # noqa: BLE001
             try:
                 self.services.safe_mode.restore()

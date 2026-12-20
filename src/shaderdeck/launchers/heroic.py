@@ -8,7 +8,7 @@ from typing import Any
 from ..models import Game
 from .base import (
     MISSING, DocumentLaunchManager, LaunchOptionConflict, LaunchOptionError,
-    append_arguments, override_stems, wine_overrides,
+    append_arguments, env_conflict, override_stems, wine_overrides,
 )
 
 # Heroic spells this key without the second "n"; it must match exactly.
@@ -76,7 +76,7 @@ class HeroicLaunchManager(DocumentLaunchManager):
 
     def desired(
         self, document: dict[str, Any], game: Game, proxy: str,
-        arguments: tuple[str, ...], hdr: bool,
+        arguments: tuple[str, ...], hdr: bool, env: dict[str, str],
     ) -> dict[tuple[str, ...], Any]:
         app = game.app_id or ""
         existing = self.get(document, (_ENV, app, "WINEDLLOVERRIDES"))
@@ -85,16 +85,14 @@ class HeroicLaunchManager(DocumentLaunchManager):
                 "This game already sets WINEDLLOVERRIDES in Heroic. Manage it manually so ShaderDeck does not overwrite a custom DLL configuration."
             )
         wanted: dict[tuple[str, ...], Any] = {(_ENV, app, "WINEDLLOVERRIDES"): wine_overrides(proxy)}
+        # Proton's variables are set explicitly, as for Steam and Lutris. With HDR, Heroic's own
+        # switches go on too, which also cover plain Wine runners.
+        for name, value in env.items():
+            current = self.get(document, (_ENV, app, name))
+            if current != MISSING and str(current) != value:
+                raise env_conflict("Heroic", name, current)
+            wanted[(_ENV, app, name)] = value
         if hdr:
-            # Set Proton's variables explicitly, as for Steam and Lutris, and
-            # turn on Heroic's own switches, which also cover plain Wine runners.
-            for name in ("PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR"):
-                current = self.get(document, (_ENV, app, name))
-                if current != MISSING and str(current) != "1":
-                    raise LaunchOptionConflict(
-                        f"This game already sets {name}={current} in Heroic. ShaderDeck left that custom HDR setting untouched."
-                    )
-                wanted[(_ENV, app, name)] = "1"
             wanted[(app, "enableWineWayland")] = True
             wanted[(app, "enableHDR")] = True
         if arguments:
@@ -107,10 +105,9 @@ class HeroicLaunchManager(DocumentLaunchManager):
     def summary(self, document: dict[str, Any], game: Game) -> str | None:
         app = game.app_id or ""
         parts = []
-        for name in ("PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR", "WINEDLLOVERRIDES"):
-            value = self.get(document, (_ENV, app, name))
-            if value != MISSING:
-                parts.append(f"{name}={value}")
+        for item in document.get(app, {}).get(ENV_KEY) or []:
+            if isinstance(item, dict) and item.get("key"):
+                parts.append(f"{item['key']}={item.get('value', '')}")
         settings = document.get(app, {})
         if settings.get("enableWineWayland"):
             parts.append("Wayland")

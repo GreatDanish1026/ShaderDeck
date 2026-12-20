@@ -10,7 +10,8 @@ from .models import Game, GameInstall, LumaMod, RenoDxMod
 from .rules import EMPTY as EMPTY_RULES, GameRules
 
 
-PROXY_FILENAMES = {"dxgi.dll", "d3d11.dll", "d3d10.dll", "d3d9.dll", "opengl32.dll", "vulkan-1.dll"}
+PROXY_FILENAMES = {"dxgi.dll", "d3d11.dll", "d3d10.dll", "d3d9.dll", "opengl32.dll", "vulkan-1.dll",
+                   asi_loader.RESHADE_ASI}
 
 
 def installed_proxy(install: GameInstall) -> str:
@@ -32,15 +33,17 @@ def installed_reshade_target(install: GameInstall) -> tuple[str, Path | None]:
 # Windows DLL names Wine also ships as builtins. A mod file with one of these names beside the
 # game only loads if Wine prefers it ("n,b"), so each needs a WINEDLLOVERRIDES entry.
 
-SYSTEM_DLL_NAMES = PROXY_FILENAMES | {
+SYSTEM_DLL_NAMES = (PROXY_FILENAMES - {asi_loader.RESHADE_ASI}) | {
     "d3d12.dll", "dinput8.dll", "winmm.dll", "version.dll", "dbghelp.dll", "winhttp.dll",
     "dsound.dll", "xinput1_3.dll", "xinput1_4.dll", "bink2w64.dll",
 } | asi_loader.ALL_NAMES
 
 
 def launch_dlls(install: GameInstall | None, base_proxy: str) -> str:
-    """Every DLL the launcher must override, ReShade's first: "dxgi.dll,dinput8.dll"."""
-    names = [base_proxy.casefold()]
+    """Every DLL the launcher must override, ReShade's first: "dxgi.dll,dinput8.dll".
+
+    ReShade loaded as an .asi plugin needs no override itself: the ASI Loader's DLL does."""
+    names = [base_proxy.casefold()] if base_proxy.casefold() in SYSTEM_DLL_NAMES else []
     for item in install.files if install else ():
         name = Path(item.path).name.casefold()
         if name in SYSTEM_DLL_NAMES and name not in names:

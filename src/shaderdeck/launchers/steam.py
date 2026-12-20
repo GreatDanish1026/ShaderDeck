@@ -6,12 +6,12 @@ import re
 import shutil
 import stat
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable
 
 from ..models import Game
-from .base import LaunchOptionConflict, LaunchOptionError, LaunchStatus, wine_overrides
+from .base import LaunchOptionConflict, LaunchOptionError, LaunchStatus, wanted_env, wine_overrides
 
 # Kept for callers that predate the shared launcher types.
 LaunchOptionStatus = LaunchStatus
@@ -28,6 +28,7 @@ class LaunchOptionRecord:
     arguments: tuple[str, ...] = ()
     version: int = 2
     hdr: bool = True
+    env: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -237,6 +238,7 @@ def steam_config_paths(home: Path | None = None) -> list[Path]:
 
 def build_launch_options(
     original: str | None, proxy: str, arguments: Iterable[str] = (), hdr: bool = True,
+    env: dict[str, str] | None = None,
 ) -> str:
     if original and re.search(r"(?:^|\s)WINEDLLOVERRIDES\s*=", original, re.IGNORECASE):
         raise LaunchOptionConflict(
@@ -245,14 +247,14 @@ def build_launch_options(
     override = f'WINEDLLOVERRIDES="{wine_overrides(proxy)}"'
     existing = (original or "").strip()
     required_environment: list[str] = []
-    for name in ("PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR") if hdr else ():
+    for name, value in wanted_env(hdr, env).items():
         match = re.search(rf"(?:^|\s){name}\s*=\s*([^\s]+)", existing, re.IGNORECASE)
-        if match and match.group(1) != "1":
+        if match and match.group(1) != value:
             raise LaunchOptionConflict(
-                f"This game already sets {name}={match.group(1)}. ShaderDeck left that custom HDR setting untouched."
+                f"This game already sets {name}={match.group(1)}. ShaderDeck left that setting untouched."
             )
         if not match:
-            required_environment.append(f"{name}=1")
+            required_environment.append(f"{name}={value}")
     extras = [
         argument for argument in arguments
         if not re.search(rf"(?:^|\s){re.escape(argument)}(?:\s|$)", existing, re.IGNORECASE)
@@ -373,6 +375,7 @@ class SteamLaunchOptionManager:
 
     def apply(
         self, game: Game, proxy: str, arguments: Iterable[str] = (), hdr: bool = True,
+        env: dict[str, str] | None = None,
     ) -> LaunchOptionRecord:
         app_id = self._validate(game)
         records = self._records()
@@ -386,13 +389,14 @@ class SteamLaunchOptionManager:
             )
         original = previous.original if previous else current
         arguments = tuple(arguments)
-        applied = build_launch_options(original, proxy, arguments, hdr)
+        env = dict(env or {})
+        applied = build_launch_options(original, proxy, arguments, hdr, env)
         backup = path.with_name(path.name + ".shaderdeck-backup")
         if not backup.exists():
             shutil.copy2(path, backup)
         self._write(path, _set_launch_options(text, app_id, applied))
         record = LaunchOptionRecord(
-            game.id, app_id, str(path), original, applied, proxy, arguments, hdr=hdr,
+            game.id, app_id, str(path), original, applied, proxy, arguments, hdr=hdr, env=env,
         )
         records[game.id] = record
         self._save(records)

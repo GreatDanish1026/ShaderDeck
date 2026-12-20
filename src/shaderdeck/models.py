@@ -22,6 +22,9 @@ class Game:
     config_path: Path | None = None
     # Heroic's store backend (legendary, gog or nile), used for launch URIs.
     runner: str | None = None
+    # Bottles: the bottle's name and the program's name, for bottles-cli run -b … -p ….
+    bottle: str | None = None
+    program: str | None = None
 
     @property
     def is_ready(self) -> bool:
@@ -112,6 +115,7 @@ class GameInstall:
     optiscaler_release: str | None = None
     optiscaler_dlss_inputs: bool = True
     optiscaler_reshade: str | None = None
+    optiscaler_optipatcher: bool = False
     # Ultimate ASI Loader, installed under asi_dll (e.g. "version.dll").
     asi_dll: str | None = None
     asi_name: str | None = None

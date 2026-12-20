@@ -7,9 +7,9 @@
     ./tools/sandbox.py --checklist print what to try, and the checks only a real game can do
 
 Everything lives in one folder (default ~/.cache/shaderdeck-sandbox). ShaderDeck runs with HOME pointed
-at it, so it sees a fake Lutris library instead of your Steam, Heroic and Lutris games, and every
+at it, so it sees a fake Lutris library and bottle instead of your Steam, Heroic and Lutris games, and every
 install, backup and launch option lands inside that folder. Downloads (ReShade, RenoDX, OptiScaler…)
-are real. Don't press Play: the fake games are not in your real Lutris.
+are real. Don't press Play: the fake games are not in your real Lutris or Bottles.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
-APP_ID = "io.github.shaderdeck.ShaderDeck"
+APP_ID = "io.github.GreatDanish1026.ShaderDeck"
 DEFAULT_ROOT = Path.home() / ".cache" / "shaderdeck-sandbox"
 
 # (name, folder, executable inside the folder, bits, extra files: path → content)
@@ -56,6 +56,11 @@ Sandbox DX11 Game
   [ ] OptiScaler on top of ReShade: the ReShade row should say "ReShade64.dll,
       loaded by OptiScaler"; removing OptiScaler puts ReShade back on dxgi.dll.
   [ ] OptiScaler "DLSS inputs" switch, and Rename to winmm.dll.
+  [ ] OptiScaler Build: switch to Nightly ("Switch build"), then back to Stable.
+  [ ] OptiPatcher switch on and off (plugins/OptiPatcher.asi, or OptiScaler/plugins/ on Nightly).
+  [ ] ASI Loader as version.dll, then OptiScaler "Install as" OptiScaler.asi: ReShade stays on dxgi.dll.
+  [ ] ReShade Graphics API "Any, through the ASI Loader" (needs the ASI Loader): reshade.asi.
+  [ ] Launch: FSR 4 upgrade / DLSS upgrade switches (one per GPU you have) ask for an Update.
   [ ] "Remove all mods" leaves only Game.exe.
 
 Sandbox Unreal Game / Sandbox Unity Game
@@ -77,6 +82,12 @@ Cyberpunk 2077 / HELLDIVERS 2 (RHI compatibility data)
       ASI Loader hides version.dll and winmm.dll (kept for CET and RED4ext).
   [ ] HELLDIVERS 2: installs are blocked with RHI's explanation.
 
+Sandbox Bottles Game / Sandbox Bottles Tool (one bottle, "Sandbox Bottle")
+  [ ] Both appear with a "Bottles" store; the game page finds Game.exe and the install folder.
+  [ ] Bottles launch options: Configure says they apply to every program in the bottle.
+      Configure both, Restore one: the other stays "Configured"; Restore it too and
+      home/.local/share/bottles/bottles/Sandbox Bottle/bottle.yml is back as it was.
+
 Elsewhere
   [ ] Preferences (Ctrl+,): adding and removing a GitHub token.
   [ ] Update All with nothing to update; Browse Mods; keyboard shortcuts (Ctrl+?).
@@ -90,6 +101,8 @@ CHECKS THAT NEED A REAL GAME (run ShaderDeck normally; these change the game fol
   [ ] A DLSS/FSR game: OptiScaler's menu opens with Insert, and its upscaler takes effect.
       Note which GPU the game ran on (you have AMD and NVIDIA); with ReShade installed too,
       both overlays appear.
+  [ ] FSR 4 upgrade with GE-Proton in a game with FSR 3.1: the game (or OptiScaler) shows FSR 4.
+  [ ] ReShade as reshade.asi through the ASI Loader: ReShade's banner appears.
   [ ] Removing each of these restores the game folder (compare with Steam's "Verify
       integrity of game files", which should find nothing to fix).
 """
@@ -134,7 +147,27 @@ def create(root: Path) -> None:
                          (number, name, slug, str(directory), str(directory / exe), config))
     database.commit()
     database.close()
+    create_bottle(root)
     (root / "CHECKLIST.txt").write_text(CHECKLIST)
+
+
+BOTTLE_GAMES = [  # (program id, name, path inside the bottle)
+    ("sandbox-1", "Sandbox Bottles Game", "drive_c/Program Files/Bottles Game/bin/Game.exe"),
+    ("sandbox-2", "Sandbox Bottles Tool", "drive_c/Program Files/Bottles Tool/Tool.exe"),
+]
+
+
+def create_bottle(root: Path) -> None:
+    """A fake Bottles bottle with two programs, to try per-bottle launch options."""
+    bottle = root / "home/.local/share/bottles/bottles/Sandbox Bottle"
+    lines = ["Name: Sandbox Bottle", "Arch: win64", "Runner: soda-sandbox", "DLL_Overrides: {}",
+             "Environment_Variables:", "  DXVK_HUD: fps", "External_Programs:"]
+    for program_id, name, relative in BOTTLE_GAMES:
+        pe_file(bottle / relative, 64)
+        lines += [f"  {program_id}:", f"    id: {program_id}", f"    name: {name}",
+                  f"    executable: {Path(relative).name}", f"    folder: {(bottle / relative).parent}",
+                  f"    path: {bottle / relative}", "    arguments: ''"]
+    (bottle / "bottle.yml").write_text("\n".join(lines) + "\n")
 
 
 def environment(root: Path) -> dict[str, str]:
@@ -175,9 +208,12 @@ def main() -> int:
         shutil.rmtree(root)
     if not (root / "home/.local/share/lutris/pga.db").exists():
         create(root)
-        print(f"Created {len(GAMES)} fake games in {root / 'games'}", flush=True)
+        print(f"Created {len(GAMES) + len(BOTTLE_GAMES)} fake games in {root / 'games'} and a fake bottle", flush=True)
+    elif not (root / "home/.local/share/bottles").exists():
+        create_bottle(root)  # sandboxes made before Bottles support
+        (root / "CHECKLIST.txt").write_text(CHECKLIST)
     print(f"Sandbox: {root}\nChecklist: {root / 'CHECKLIST.txt'} (or --checklist)\n"
-          "Don't press Play: the fake games aren't in your real Lutris.", flush=True)
+          "Don't press Play: the fake games aren't in your real Lutris or Bottles.", flush=True)
 
     env = environment(root)
     if args.flatpak:

@@ -10,7 +10,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, Gtk  # noqa: E402
 
-APP_ID = "io.github.shaderdeck.ShaderDeck"
+APP_ID = "io.github.GreatDanish1026.ShaderDeck"
 
 
 def sandboxed() -> bool:

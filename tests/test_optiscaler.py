@@ -166,6 +166,102 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(InstallError):
             self.install("version.dll")  # the ASI Loader owns it
 
+    def asi_loader(self):
+        import zipfile
+        archive = self.root / "loader.zip"
+        dll = _pe(self.root / "l.dll")
+        with zipfile.ZipFile(archive, "w") as handle:
+            handle.writestr("dinput8.dll", dll.read_bytes() + b"Ultimate-ASI-Loader")
+        self.installer.install_asi_loader(self.game, "version.dll", source=archive)
+
+    def fake_download(self, url, destination, label="files"):
+        self.downloads.append(url)
+        _pe(destination)
+        return destination
+
+    def test_optipatcher_follows_the_release_layout(self):
+        self.downloads = []
+        self.installer._download = self.fake_download
+        self.install()
+        self.installer.set_optipatcher("g", True)
+        patcher = self.dir / "plugins" / "OptiPatcher.asi"  # 0.9.x: plugins beside OptiScaler
+        self.assertTrue(patcher.is_file())
+        self.assertIn("LoadAsiPlugins=true", self.ini())
+        self.assertEqual(self.downloads, [optiscaler.OPTIPATCHER_URL])
+        # OptiScaler 10 (nightly) looks in OptiScaler/plugins; an update moves and refreshes it.
+        self.installer.install_optiscaler(self.game, "dxgi.dll", source=self.release, release="nightly-20261220")
+        self.assertFalse(patcher.exists())
+        self.assertFalse((self.dir / "plugins").exists())
+        self.assertTrue((self.dir / "OptiScaler/plugins/OptiPatcher.asi").is_file())
+        self.assertEqual(len(self.downloads), 2)
+        self.installer.set_optipatcher("g", False)
+        self.assertFalse((self.dir / "OptiScaler").exists())
+        self.assertIn("LoadAsiPlugins=auto", self.ini())
+        self.assertFalse(self.store.get("g").optiscaler_optipatcher)
+        self.installer.set_optipatcher("g", True)
+        self.installer.remove_component("g", "optiscaler")
+        self.assertEqual(sorted(path.name for path in self.dir.iterdir()), ["game.exe"])
+
+    def test_asi_name_needs_the_loader_and_keeps_reshade_in_place(self):
+        with self.assertRaises(InstallError):
+            self.install("OptiScaler.asi")
+        self.install_reshade()
+        self.asi_loader()
+        self.install("optiscaler.asi")
+        self.assertTrue((self.dir / "OptiScaler.asi").read_bytes().endswith(b"optiscaler/OptiScaler"))
+        self.assertEqual((self.dir / "dxgi.dll").read_bytes(), b"MZ reshade")  # ReShade keeps its name
+        self.assertFalse((self.dir / "ReShade64.dll").exists())
+        self.assertEqual(self.store.get("g").optiscaler_dll, "OptiScaler.asi")
+        with self.assertRaises(InstallError):
+            self.installer.remove_component("g", "asi")  # it loads OptiScaler
+        self.install("winmm.dll")  # rename to a DLL name
+        self.assertFalse((self.dir / "OptiScaler.asi").exists())
+        self.installer.remove_component("g", "asi")
+        self.installer.remove_component("g", "optiscaler")
+        self.assertEqual((self.dir / "dxgi.dll").read_bytes(), b"MZ reshade")
+
+
+class NightlyTests(unittest.TestCase):
+    def test_tags_and_assets(self):
+        html = ('<a href="/optiscaler/OptiScaler-nightly/releases/tag/nightly-20261219">'
+                '<a href="/optiscaler/OptiScaler-nightly/releases/tag/nightly-20261220">')
+        self.assertEqual(optiscaler.newest_nightly(html), "nightly-20261220")
+        self.assertIsNone(optiscaler.newest_nightly("<html></html>"))
+        self.assertTrue(optiscaler.is_nightly("nightly-20261220"))
+        self.assertTrue(optiscaler.is_nightly(optiscaler.NIGHTLY_URL))
+        self.assertFalse(optiscaler.is_nightly("v0.9.5"))
+        self.assertEqual(optiscaler.assets_page("nightly-20261220"),
+                         "https://github.com/optiscaler/OptiScaler-nightly/releases/expanded_assets/nightly-20261220")
+        assets = ('href="/optiscaler/OptiScaler-nightly/releases/download/nightly-20261220/'
+                  'OptiScaler_v10.0.0-pre1_20261220_badcda70.7z"')
+        self.assertTrue(optiscaler.release_asset(assets, "nightly-20261220").endswith("badcda70.7z"))
+        self.assertEqual(optiscaler.display_version("nightly-20261220"), "nightly 2026-12-20")
+        self.assertEqual(optiscaler.display_version("v0.9.5"), "v0.9.5")
+        self.assertEqual(optiscaler.plugins_folder("v0.9.5"), Path("plugins"))
+        self.assertEqual(optiscaler.plugins_folder("nightly-20261220"), Path("OptiScaler/plugins"))
+
+    def test_payload_of_the_version_10_layout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in ("OptiScaler.dll", "OptiScaler.ini", "setup_linux.sh", "!! EXTRACT ALL FILES TO GAME FOLDER !!",
+                         "OptiScaler/libxess.dll", "OptiScaler/D3D12_OptiScaler/D3D12Core.dll"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_bytes(b"x")
+            self.assertEqual({str(path) for path in optiscaler.payload(root)},
+                             {"OptiScaler.dll", "OptiScaler.ini", "OptiScaler/libxess.dll",
+                              "OptiScaler/D3D12_OptiScaler/D3D12Core.dll"})
+
+    def test_view_offers_a_build_switch(self):
+        from shaderdeck.models import GameInstall
+        from shaderdeck.status import optiscaler_view
+        game = Game(id="g", name="G", store="Steam", install_dir=Path("/g"))
+        install = GameInstall("g", "G", "/g/game.exe", optiscaler_dll="dxgi.dll", optiscaler_url=optiscaler.LATEST_URL,
+                              optiscaler_release="v0.9.5", optiscaler_name="OptiScaler v0.9.5")
+        self.assertEqual(optiscaler_view(game, install, None, "v0.9.5").badge, "Installed")
+        switch = optiscaler_view(game, install, None, None, nightly=True)
+        self.assertEqual((switch.badge, switch.action), ("Switch to Nightly", "Switch build"))
+        self.assertEqual(optiscaler_view(game, None, None, None, nightly=True).action, "Install Nightly")
+
 
 class ChoiceTests(unittest.TestCase):
     def test_choices(self):
@@ -179,6 +275,9 @@ class ChoiceTests(unittest.TestCase):
         vulkan = optiscaler.name_choices({}, None, True)
         self.assertEqual(optiscaler.pick_default(vulkan, True), "winmm.dll")
         self.assertEqual(optiscaler.pick_default(optiscaler.name_choices({}, "d3d12.dll", False), False), "d3d12.dll")
+        self.assertIn(("OptiScaler.asi", "asi"), choices)  # the ASI Loader is installed
+        self.assertNotIn("OptiScaler.asi", [name for name, _note in vulkan])
+        self.assertIn(("OptiScaler.asi", "needs the ASI Loader, under Other Tools"), optiscaler.hidden_names({}, None))
 
     def test_dlss_inputs_switch(self):
         with tempfile.TemporaryDirectory() as temporary:

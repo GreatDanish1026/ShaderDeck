@@ -10,14 +10,14 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 - Run from source: `./run.sh`. Tests (stdlib unittest, PyYAML for Lutris tests):
   `PYTHONPATH=src python3 -m unittest discover -s tests`
 - Flatpak (GNOME 50 runtime; SDK and org.flatpak.Builder installed in the user scope):
-  `flatpak run org.flatpak.Builder --user --install --force-clean --disable-rofiles-fuse build-dir packaging/io.github.shaderdeck.ShaderDeck.json`
-  then `flatpak run io.github.shaderdeck.ShaderDeck`.
+  `flatpak run org.flatpak.Builder --user --install --force-clean --disable-rofiles-fuse build-dir packaging/io.github.GreatDanish1026.ShaderDeck.json`
+  then `flatpak run io.github.GreatDanish1026.ShaderDeck`.
 - `ux-overhaul` was merged into `main` through PR #1 (2026-12-19). Start new work on a branch off `main` and
   merge it through a pull request (the owner's choice: safest). Commit or push only when the owner asks.
 - Never write to the owner's real game folders, prefixes or launcher configs while testing: use a temporary
   `XDG_DATA_HOME`/`XDG_CACHE_HOME` and a synthetic game (fake PE `.exe` under a temp dir).
 - `tools/sandbox.py [--flatpak] [--reset] [--checklist]`: the owner's manual test bed. Runs the app with
-  `HOME` set to `~/.cache/shaderdeck-sandbox/home` (a fake Lutris library of 8 games, incl. Cyberpunk and
+  `HOME` set to `~/.cache/shaderdeck-sandbox/home` (a fake Lutris library of 8 games and a two-program bottle, incl. Cyberpunk and
   HELLDIVERS 2 for RHI rules), `SHADERDECK_SANDBOX=1` (separate instance, "Sandbox" in the header; refuses to
   start if data/cache would leave the sandbox) and `SHADERDECK_DATA_DIR`/`SHADERDECK_CACHE_DIR` (Flatpak
   ignores XDG_* overrides). Its CHECKLIST also lists the checks that need a real game.
@@ -29,7 +29,7 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
 
 ## Layout
 
-- `discovery.py`: Steam/Heroic/Lutris providers, one `os.walk` per game (`scan_directory`), parallel.
+- `discovery.py`: Steam/Heroic/Lutris/Bottles providers, one `os.walk` per game (`scan_directory`), parallel.
   Paths go through `.resolve()` because `/home` is a symlink to `/var/home` and install records use the
   resolved form.
 - Conflicts: installs check every file first and raise one `FileConflict(conflicts)` (`Conflict(path, edited)`);
@@ -57,17 +57,37 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   to `<name>Hooked.dll` (managed, component "asi") and backed up; a mod's own loader copy is just backed up.
   Removal restores both; renaming moves it. RHI's `RESERVED` names (Cyberpunk version/winmm) are refused.
   ReShade's proxy copy refuses DLLs owned by REFramework or the ASI Loader (`_claim_dll(only=...)`).
-- `optiscaler.py` + `Installer.install_optiscaler(game, dll_name, dlss_inputs)`: OptiScaler release `.7z`
+- `optiscaler.py` + `Installer.install_optiscaler(game, dll_name, dlss_inputs, nightly=)`: OptiScaler release `.7z`
   (asset found on GitHub's `expanded_assets/<tag>` page, no API) unpacked once into
   `cache/optiscaler/<tag>` with `bsdtar` (Flatpak runtime) or `7z` (host); every file goes beside the exe,
   `OptiScaler.dll` renamed (dxgi, or winmm for Vulkan). Record `optiscaler_*`; URL is
-  `…/releases/latest`, which `remote_artifact_version` versions by tag. ReShade coexistence: ReShade's DLL
+  `…/releases/latest` (stable), which `remote_artifact_version` versions by tag. ReShade coexistence: ReShade's DLL
   moves to `ReShade64.dll` + `[Plugins] LoadReshade=true`; ReShade installs onto an OptiScaler-owned name
   are redirected there; `installed_reshade_target` maps `ReShade64.dll` back to the original name
   (`optiscaler_reshade`); removing OptiScaler moves ReShade back (with any backup of the game's own
   DLL). The user's `OptiScaler.ini` is kept on update. "DLSS inputs" = `[Spoofing] Dxgi=auto|false`
-  (the official `setup_linux.sh` choice). Not yet: nightly builds, OptiPatcher, DLSS DLL staging,
-  FSR4-on-Linux setup, `OptiScaler.asi` via the ASI Loader. Untested in a live game.
+  (the official `setup_linux.sh` choice). Added 2026-12-20:
+  - "Build" picker: nightlies live in a separate repo, `optiscaler/OptiScaler-nightly`, one dated
+    pre-release a day (`nightly-YYYYMMDD`, so `/releases/latest` doesn't work): `optiscaler.NIGHTLY_URL`
+    (the record's URL) is versioned by `newest_nightly()` on its releases page. Nightly is OptiScaler 10:
+    helper DLLs moved into an `OptiScaler/` subfolder (`payload` copies subfolders; `FOLDERS` cleans them).
+  - `OptiScaler.asi` (`optiscaler.ASI_NAME`, an official setup-script name) is offered when the ASI Loader is
+    installed; ReShade then keeps its own DLL name. The ASI Loader can't be removed while it loads OptiScaler.
+  - OptiPatcher (`optiscaler/OptiPatcher`, rolling `OptiPatcher.asi`): `Installer.set_optipatcher`, record
+    `optiscaler_optipatcher`, managed as component "optiscaler" in `plugins_folder(release)` (`plugins/` for
+    0.9.x, `OptiScaler/plugins/` for 10, per its README) with `[Plugins] LoadAsiPlugins=true`; re-downloaded on
+    every OptiScaler install/update (moves with the layout).
+  - Checked with the real 0.9.5 and nightly archives and a real OptiPatcher download in a synthetic game.
+  Not done: FSR4 via files (Linux uses `PROTON_FSR4_UPGRADE`, see `upscalers.py`). Untested in a live game.
+- `upscalers.py` (2026-12-20): GE-Proton upscaler upgrades as launch-option env vars, the Linux answer to RHI's DLSS
+  DLL swapping and to OptiScaler's FSR4-on-Linux setup (its wiki: `PROTON_FSR4_UPGRADE=1`, Mesa 25.2+):
+  `PROTON_FSR4_UPGRADE` (AMD, vendor 0x1002) and `PROTON_DLSS_UPGRADE` (NVIDIA), from GE-Proton's README; Valve's
+  Proton doesn't document them. Switches in the Launch group for the GPUs found (`gpu_vendors`, `state.gpu_vendors`).
+  Every launcher's `apply(..., env=)` takes extra variables (`base.wanted_env` merges HDR's); records keep `env`, and
+  `launch_view` asks for an update when the switches differ from the record.
+- ReShade as an `.asi` plugin (2026-12-20): Graphics API choice "Any, through the ASI Loader" = proxy
+  `asi_loader.RESHADE_ASI` (`reshade.asi`, lower case like the other proxies); needs the ASI Loader, needs no
+  launch override (`launch_dlls` skips non-system names). Untested in a live game.
 - Extra DLLs: the launchers' `proxy` string may list several DLLs ("dxgi.dll,dinput8.dll" →
   `WINEDLLOVERRIDES="dxgi,dinput8=n,b"`, Lutris one key each). `updates.launch_dlls(install, proxy)` adds
   every managed file named in `SYSTEM_DLL_NAMES`; `GamePage.sync_launch_options()` re-applies managed
@@ -89,8 +109,17 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   re-register the Vulkan layer on restore. RenoDX's "Game settings" row has Reset
   (`Installer.reset_renodx_settings`: overwrites the plan's keys, for pre-rules installs).
 - `shaders.py`: 14 curated packs installed to `reshade-shaders/{Shaders,Textures}/<pack>/`.
+- Bottles (2026-12-20, `discover_bottles`, `launchers/bottles.py`): one game per `External_Programs` entry
+  of `<data>/bottles/<name>/bottle.yml` (native `~/.local/share/bottles`, Flatpak
+  `~/.var/app/com.usebottles.bottles/data/bottles`, plus absolute bottle paths in `library.yml`). Id
+  `bottles:<bottle>:<program id>`, `Game.bottle`/`Game.program`, prefix = the bottle folder, install dir from
+  `bottles_install_root` (folder below Program Files/steamapps/common/…). Overrides and env vars are
+  per bottle (`DLL_Overrides`, `Environment_Variables`), arguments per program; two games in one bottle share
+  values and removal hands originals on (`BottlesLaunchManager.remove`). Play runs `bottles-cli run -b -p`
+  (`safe_launch.launch_command`, `window.start_game`). Sandbox has a fake two-program bottle. Untested with a
+  real Bottles install (not on the owner's machine).
 - `launchers/`: Steam (`localconfig.vdf`), Heroic (`GamesConfig/<app>.json`, key is the misspelled
-  `enviromentOptions`), Lutris (`games/<configpath>.yml`). All add the DLL override plus
+  `enviromentOptions`), Lutris (`games/<configpath>.yml`), Bottles (`bottle.yml`). All add the DLL override plus
   `PROTON_ENABLE_WAYLAND=1` and `PROTON_ENABLE_HDR=1` (owner requirement), and restore originals exactly.
 - `status.py`: pure (GTK-free, unit-tested) logic for every row's badge, tone, subtitle and action, plus
   RHI warning/notes helpers (`callout_text`, `install_warnings`, `install_blocked_reason`, `rule_notes`).
@@ -106,6 +135,10 @@ launcher options they need. Primary user setup: Bazzite, native Steam, Heroic Fl
   warnings, real risks (Source `-insecure`, first Vulkan setup) and the first mod in a game ask; later
   installs just run. Progress: `progress.reporting(window.progress_reporter())` around the worker; the
   installer calls `progress.report()` / `progress.download()` (thread-local) and the busy toast shows it.
+- App ID `io.github.GreatDanish1026.ShaderDeck` (renamed 2026-12-20 from `io.github.shaderdeck.ShaderDeck`,
+  Flathub's rule for GitHub projects). The desktop file has `X-Flatpak-RenamedFrom` and the metainfo
+  `<provides>` the old ID; Flatpak only moves `~/.var/app` data on an EOL-rebase install, not a local one,
+  but the old Flatpak's data was identical to `~/.local/share/shaderdeck`, which `config.py` copies.
 - `host.py`: host processes/commands, via `flatpak-spawn --host` inside the sandbox.
 - `config.py`: XDG dirs; inside Flatpak, copies `~/.local/share/shaderdeck` once (marker `.migrated`).
 
@@ -194,9 +227,6 @@ before this change keep the old `Set_Path=0` / `Upgrade_*=0` values: RenoDX's "G
   they are NOT bundled: only the GPL-3.0 `rhi-manifest.json` is. `rules.starting_documents()` seeds from
   the last download in the net cache (`net.cached`), so they work offline after the first online run.
   Don't re-add `resources/rhi-renodx*.json` unless RankFTW/Scrungus grant permission.
-- App ID `io.github.shaderdeck.ShaderDeck` doesn't match Flathub's rule for GitHub projects
-  (`io.github.GreatDanish1026.ShaderDeck`); rename before publishing. Owner hasn't decided.
-- Bottles discovery is missing.
 - Vulkan, Heroic and Lutris launch options are untested on live games.
 - Heroic's `heroic://launch?appName=&runner=` URI comes from community examples, not official docs.
 
@@ -360,11 +390,10 @@ REFramework; the generic per-component record is still open, components still ge
 - REFramework (praydog/REFramework-nightly, `REFramework.zip` → `dinput8.dll`): RHI installs it BEFORE
   ReShade in every RE Engine game (RE2/3/4/7/8, MH Rise/Wilds, DMC5, SF6…). ShaderDeck has no RE Engine
   detection; this is a correctness gap, not just a feature.
-- OptiScaler (core DONE 2026-12-19, see Layout) (optiscaler/OptiScaler; nightly, forks): `dxgi.dll` (Vulkan games: `winmm.dll`) +
+- OptiScaler (core DONE 2026-12-19; nightly, OptiPatcher, .asi DONE 2026-12-20; see Layout) (optiscaler/OptiScaler; nightly, forks): `dxgi.dll` (Vulkan games: `winmm.dll`) +
   `OptiScaler.ini` + DLSS/nvngx files. Popular on Linux (FSR4 on RDNA4, DLSS→FSR/XeSS). Large:
   RHI's OptiScaler code is ~6,000 lines (staging, ini editor, presets in `optiscaler_presets.json`).
-- Ultimate ASI Loader (DONE 2026-12-19; not yet tried in a live game; loading ReShade as an `.asi` is not
-  offered yet) (ThirteenAG; `Ultimate-ASI-Loader_x64.zip`): installs under a chosen system DLL
+- Ultimate ASI Loader (DONE 2026-12-19; ReShade/OptiScaler as `.asi` DONE 2026-12-20; not yet tried in a live game) (ThirteenAG; `Ultimate-ASI-Loader_x64.zip`): installs under a chosen system DLL
   name; an existing file becomes `<name>Hooked.dll` and is still loaded. Lets ReShade/OptiScaler load
   as `.asi`.
 - Custom DLLs (Special K and others) under any name, with backup.
